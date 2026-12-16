@@ -1721,7 +1721,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               Profile& profile,
                               content::RenderFrameHost& frame) {
     const auto document = frame.GetWeakDocumentPtr();
-    auto work = base::BindOnce([](base::FilePath path, bool resume_needed) {
+    auto access = edge::GetSelectedSyncPipeAccess(profile);
+    if (!access || access->owner_profile_path != profile.GetPath() ||
+        access->principal.empty() || !access->engine_origin.is_valid() ||
+        !access->lease || !access->lease->IsLive()) {
+      ReplyError(callback_id, "sync_unavailable", "Check the current pairing and try again.");
+      return;
+    }
+    auto work = base::BindOnce([](base::FilePath path, bool resume_needed,
+                                  std::string principal, std::string origin) {
       const auto saved = ReadPairedJoinJournal(path);
       base::DictValue result;
       if (saved.state == PairedJournalState::kAbsent) {
@@ -1735,25 +1743,52 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       const auto* selection = plan ? plan->FindList("selected_workspaces") : nullptr;
       const auto* modes = plan ? plan->FindDict("set_modes") : nullptr;
       const auto* choices = plan ? plan->FindDict("bookmark_choices") : nullptr;
-      if (!selection || !modes || !choices ||
+      const auto* rows = plan ? plan->FindList("attempts") : nullptr;
+      const auto* primary = plan ? plan->FindDict("primary_offer") : nullptr;
+      const auto* primary_workspace = primary ? primary->FindString("workspace_id") : nullptr;
+      const auto* primary_binding = primary ? primary->FindDict("binding") : nullptr;
+      const auto* primary_set = primary_binding ? primary_binding->FindString("sign_in_set") : nullptr;
+      if (!selection || !modes || !choices || !primary_workspace || !primary_set ||
           !ValidatePairedRecoveryRows(*plan, *selection)) {
         result.Set("state", "invalid");
+        return result;
+      }
+      if (!rows || std::ranges::any_of(*rows, [&](const auto& entry) {
+            const auto* row = entry.GetIfDict();
+            const auto* saved_principal = row ? row->FindString("principal") : nullptr;
+            const auto* saved_origin = row ? row->FindString("origin") : nullptr;
+            return !saved_principal || *saved_principal != principal ||
+                   !saved_origin || *saved_origin != origin;
+          })) {
+        // An already confirmed completion is historical for another pairing;
+        // an unfinished plan must remain fenced and expose no saved choices.
+        result.Set("state", saved.state == PairedJournalState::kCompleted && !resume_needed
+                                ? "absent" : "invalid");
         return result;
       }
       result.Set("state", "present")
           .Set("completed", saved.state == PairedJournalState::kCompleted)
           .Set("confirmed", saved.state == PairedJournalState::kCompleted && !resume_needed)
+          .Set("primaryWorkspaceId", *primary_workspace)
+          .Set("primarySignInSet", *primary_set)
           .Set("workspaceIds", selection->Clone())
           .Set("setModes", modes->Clone())
           .Set("bookmarkChoices", choices->Clone());
       return result;
-    }, profile.GetPath(), profile.GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
+    }, profile.GetPath(), profile.GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref),
+       access->principal, access->engine_origin.spec());
     auto [reply, refused] = base::SplitOnceCallback(base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self, content::WeakDocumentPtr document,
-           base::Value callback, base::DictValue result) {
+           base::Value callback, edge::EdgeSyncPipeAccess captured, base::DictValue result) {
           if (!self || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                                               self->web_ui()->GetWebContents()))
             return;
+          auto* owner = Profile::FromBrowserContext(self->web_ui()->GetWebContents()->GetBrowserContext());
+          auto current = owner ? edge::GetSelectedSyncPipeAccess(*owner) : std::nullopt;
+          if (!current || !SamePairedAccess(captured, *current)) {
+            self->ReplyError(callback, "sync_unavailable", "The pairing changed. Try again.");
+            return;
+          }
           const auto* state = result.FindString("state");
           if (!state || *state == "invalid") {
             self->ReplyError(callback, "sync_outcome_unknown", "The earlier join could not be restored.");
@@ -1765,7 +1800,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           }
           result.Remove("state");
           self->ResolveJavascriptCallback(callback, base::DictValue().Set("ok", true).Set("value", std::move(result)));
-        }, weak_factory_.GetWeakPtr(), document, callback_id.Clone()));
+        }, weak_factory_.GetWeakPtr(), document, callback_id.Clone(), std::move(*access)));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
                         base::TaskPriority::USER_VISIBLE}, std::move(work), std::move(reply))) {
