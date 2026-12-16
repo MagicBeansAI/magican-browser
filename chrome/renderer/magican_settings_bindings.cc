@@ -237,6 +237,12 @@ constexpr char kCreateBridge[] = R"js(
             invoke('workspacePairedProductAvailable', {}).then(reply => reply.ok === true);
           host.workspacePairedProductOpen = () =>
             invoke('workspacePairedProductOpen', {}).then(reply => reply.ok === true);
+          host.workspacePairedProductOpenForChat = () =>
+            invoke('workspacePairedProductOpen', {chatWrite: true}).then(reply => reply.ok === true);
+          host.workspacePairedProductPickAttachment = (sessionId, turnId) =>
+            invoke('workspacePairedProductPickAttachment', {sessionId, turnId});
+          host.workspacePairedProductSend = (sessionId, turnId, text, attachments) =>
+            invoke('workspacePairedProductSend', {sessionId, turnId, text, attachments});
           host.workspacePairedProductStatus = () => invoke('workspacePairedProductStatus', {});
           host.workspacePairedProductCreateChat = () =>
             invoke('workspacePairedProductCreateChat', {});
