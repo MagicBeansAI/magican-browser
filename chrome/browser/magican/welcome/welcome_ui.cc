@@ -2364,6 +2364,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       for (const auto& entry : resolved->second)
         multi_pipe_receipt_accesses_.push_back(entry.first);
       std::vector<PairedWorkspaceEnrollment> recovered;
+      std::optional<base::DictValue> recorded_primary;
+      std::optional<edge::EdgeSyncPipeAccess> recorded_primary_access;
       if (!rows || rows->size() != resolved->second.size()) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
@@ -2383,23 +2385,24 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           return;
         }
         if (*is_primary) {
-          if (!SameConfirmedPairedOffer(offer, *paired_offer_) ||
-              !SamePairedAccess(captured, *paired_offer_access_)) {
-            paired_offer_pending_ = false;
-            ReplyError(callback_id, "sync_outcome_unknown", "The primary join changed.");
-            return;
-          }
+          recorded_primary = offer.Clone();
+          recorded_primary_access = captured;
         } else {
           recovered.emplace_back(std::move(captured), std::move(offer));
         }
       }
       const auto required_code = journal->FindBool("requires_verified_code");
       const auto* modes = journal->FindDict("set_modes");
-      if (!required_code || !modes) {
+      if (!required_code || !modes || !recorded_primary || !recorded_primary_access) {
         paired_offer_pending_ = false;
         ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
         return;
       }
+      // The user may have verified sets in a different order after restart.
+      // Restore the journal's primary only after its exact worker-validated
+      // lease and every other row have survived the UI handoff.
+      paired_offer_ = std::move(recorded_primary);
+      paired_offer_access_ = std::move(recorded_primary_access);
       pending_join_requires_code_ = *required_code;
       pending_join_modes_ = modes->Clone();
       pending_join_selection_ = workspace_ids.Clone();

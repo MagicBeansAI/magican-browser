@@ -149,6 +149,19 @@ bool ValidatePairedRecoveryRows(const base::DictValue& plan,
          ValidatePairedOffersBySignInSet(std::move(offers)).has_value();
 }
 
+bool IsSelectedPairedOffer(const base::DictValue& plan,
+                           const base::DictValue& current) {
+  const auto* rows = plan.FindList("attempts");
+  const auto* current_stamp = current.FindString("pipe_stamp");
+  return rows && current_stamp && std::ranges::any_of(*rows, [&](const auto& value) {
+    const auto* row = value.GetIfDict();
+    const auto* saved = row ? row->FindDict("offer") : nullptr;
+    const auto* saved_stamp = row ? row->FindString("pipe_stamp") : nullptr;
+    return saved && saved_stamp && SamePairedPipeStamp(*saved_stamp, *current_stamp) &&
+           SameConfirmedPairedOffer(*saved, current);
+  });
+}
+
 base::ListValue MarkJoinWorkspacesPaired(
     base::ListValue rows,
     const std::vector<std::string>& paired_workspace_ids) {

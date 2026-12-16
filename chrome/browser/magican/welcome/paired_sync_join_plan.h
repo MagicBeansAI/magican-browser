@@ -32,6 +32,8 @@ bool CanResumePairedPlan(const base::DictValue& plan,
 bool PairedJoinNeedsRestart(bool secondary_restart, bool primary_restart);
 bool ValidatePairedRecoveryRows(const base::DictValue& plan,
                                 const base::ListValue& selection);
+bool IsSelectedPairedOffer(const base::DictValue& plan,
+                           const base::DictValue& offer);
 
 // Pure. Marks each row paired iff its workspaceId is in paired_workspace_ids.
 base::ListValue MarkJoinWorkspacesPaired(

@@ -517,9 +517,13 @@ std::optional<RecoveredPairedPlan> ReconcilePairedJoinJournal(
   // Exact renewed selection authorizes remote reconciliation; a missing code
   // still gates the corresponding local stage on the UI thread.
   (void)verified_code_present;
-  if (!data || !CanResumePairedPlan(*data, selected_workspaces, primary_offer,
-                                     /*verified_code_present=*/true) ||
+  const auto* recorded_primary = data ? data->FindDict("primary_offer") : nullptr;
+  if (!data || !recorded_primary ||
+      !CanResumePairedPlan(*data, selected_workspaces, *recorded_primary,
+                           /*verified_code_present=*/true) ||
       !ValidatePairedRecoveryRows(*data, selected_workspaces) || !rows)
+    return std::nullopt;
+  if (!IsSelectedPairedOffer(*data, primary_offer))
     return std::nullopt;
 
   // Validate every current offer before any row can issue a replay. Keep the

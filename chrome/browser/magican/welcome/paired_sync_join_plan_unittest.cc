@@ -141,6 +141,11 @@ TEST(PairedSyncJoinPlanTest, RecoveryRejectsWholeMalformedPlanBeforeReplay) {
                                .Set("set_modes", base::DictValue().Set("work", false))
                                .Set("attempts", std::move(rows));
   ASSERT_TRUE(ValidatePairedRecoveryRows(plan, selected));
+  EXPECT_TRUE(IsSelectedPairedOffer(plan, first));
+  EXPECT_TRUE(IsSelectedPairedOffer(plan, second));
+  auto replacement = second.Clone();
+  replacement.Set("pipe_stamp", std::string(64, 'c'));
+  EXPECT_FALSE(IsSelectedPairedOffer(plan, replacement));
   auto malformed = plan.Clone();
   malformed.FindDict("set_modes")->Set("work", true);
   EXPECT_FALSE(ValidatePairedRecoveryRows(malformed, selected));
