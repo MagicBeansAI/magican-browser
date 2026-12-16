@@ -27,10 +27,13 @@ struct EdgeSyncPipeAccess;
 
 namespace magican::welcome {
 
+class PairedJoinAttempt;
+
 // Blocking authenticated reads and confirmation over the exact device pipe.
 std::optional<base::DictValue> FetchPairedSyncOffer(
     edge::EdgeSyncPipeAccess access,
-    std::optional<base::DictValue> offered);
+    std::optional<base::DictValue> offered,
+    scoped_refptr<PairedJoinAttempt> confirmation_attempt = nullptr);
 
 struct PairedBookmarkTarget {
   std::string sync_id;

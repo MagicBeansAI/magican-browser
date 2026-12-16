@@ -2029,8 +2029,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     paired_offer_pending_ = true;
     auto access = *paired_offer_access_;
+    multi_pipe_retirement_ = NewGuardedJoinAttempt(frame.GetWeakDocumentPtr());
     auto fetch = base::BindOnce(&FetchPairedSyncOffer, access,
-                                std::optional(paired_offer_->Clone()));
+                                std::optional(paired_offer_->Clone()),
+                                multi_pipe_retirement_);
     auto reply =
         base::BindOnce(&WelcomeMessageHandler::FinishConfirmJoinSyncBinding,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
@@ -4958,13 +4960,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_offer_pending_ = true;
     auto confirmed_offer =
         offer_id ? std::optional(paired_offer_->Clone()) : std::nullopt;
-    paired_offer_.reset();
-    paired_offer_access_.reset();
-    paired_offer_id_.clear();
+    scoped_refptr<PairedJoinAttempt> confirmation_attempt;
+    if (offer_id) {
+      confirmation_attempt = NewGuardedJoinAttempt(frame.GetWeakDocumentPtr());
+      multi_pipe_retirement_ = confirmation_attempt;
+    } else {
+      paired_offer_.reset();
+      paired_offer_access_.reset();
+      paired_offer_id_.clear();
+    }
     verified_paired_key_.reset();
     verified_join_keys_.clear();
     auto fetch = base::BindOnce(&FetchPairedSyncOffer, *access,
-                                std::move(confirmed_offer));
+                                std::move(confirmed_offer),
+                                std::move(confirmation_attempt));
     auto reply =
         base::BindOnce(&WelcomeMessageHandler::FinishPairedSyncOffer,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),

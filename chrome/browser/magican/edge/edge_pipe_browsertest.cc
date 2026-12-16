@@ -14,6 +14,7 @@
 #include <ranges>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <utility>
 #include <vector>
 
@@ -39,7 +40,9 @@
 #include "base/test/scoped_path_override.h"
 #include "base/test/scoped_run_loop_timeout.h"
 #include "base/test/test_future.h"
+#include "base/test/test_simple_task_runner.h"
 #include "base/threading/thread_restrictions.h"
+#include "base/threading/platform_thread.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
 #include "chrome/browser/bookmarks/bookmark_model_factory.h"
@@ -473,6 +476,11 @@ class JoinLoopbackHub {
     return offer_.Clone();
   }
 
+  void SetConfirmed(bool confirmed) {
+    base::AutoLock lock(lock_);
+    offer_.FindDict("profile")->Set("confirmed", confirmed);
+  }
+
   void DropNextJoinReply() {
     base::AutoLock lock(lock_);
     drop_join_reply_ = true;
@@ -491,6 +499,11 @@ class JoinLoopbackHub {
   std::vector<std::string> join_posts() {
     base::AutoLock lock(lock_);
     return join_posts_;
+  }
+
+  int confirmation_posts() {
+    base::AutoLock lock(lock_);
+    return confirmation_posts_;
   }
 
   int nigori_reads() {
@@ -603,6 +616,8 @@ class JoinLoopbackHub {
       return JsonReply(net::HTTP_NOT_FOUND);
     }
     const bool is_join = path == profile_prefix_ + "/join-verified";
+    if (path == profile_prefix_ + "/confirm-binding")
+      ++confirmation_posts_;
     if (is_join) {
       // Keep refused writes in the log too. A legacy-shaped POST must fail
       // the assertion even if this fake hub rejected the request.
@@ -654,6 +669,7 @@ class JoinLoopbackHub {
   ])";
   base::DictValue receipts_ GUARDED_BY(lock_);
   std::vector<std::string> join_posts_ GUARDED_BY(lock_);
+  int confirmation_posts_ GUARDED_BY(lock_) = 0;
   bool drop_join_reply_ GUARDED_BY(lock_) = false;
   bool drop_nigori_reply_ GUARDED_BY(lock_) = false;
   bool drop_receipt_reply_ GUARDED_BY(lock_) = false;
@@ -2023,6 +2039,123 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   )"));
   EXPECT_TRUE(first.join_posts().empty());
   EXPECT_EQ(1u, second.join_posts().size());
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       ConfirmationAdmissionRejectsSelectedInstallationChange) {
+  JoinLoopbackHub first("default", "personal", kPersonalSyncProfile, "one",
+                        'a', FixtureSyncKey(1));
+  JoinLoopbackHub second("default", "personal", kPersonalSyncProfile, "two",
+                         'b', FixtureSyncKey(2));
+  ASSERT_TRUE(first.Start());
+  ASSERT_TRUE(second.Start());
+  auto a = MakeJoinAccess(first, GetProfile()->GetPath(), 1);
+  auto b = MakeJoinAccess(second, GetProfile()->GetPath(), 2);
+  b.lease = MakeFixtureLease(second.origin(),
+      iroh::PipeTarget{.server_id = "replacement-server",
+                       .peer_node_id = "fixture-peer"}, 3);
+  auto selected = a;
+  auto runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  auto attempt = base::MakeRefCounted<welcome::PairedJoinAttempt>();
+  attempt->SetAdmissionGuard(runner, base::BindLambdaForTesting([&] {
+    return selected.lease->server_id() == a.lease->server_id();
+  }));
+  auto offered = first.offer();
+  std::optional<base::DictValue> result;
+  std::thread worker([&] {
+    base::ScopedAllowBlockingForTesting allow_blocking;
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+    result = welcome::FetchPairedSyncOffer(a, std::move(offered), attempt);
+  });
+  for (int i = 0; i < 500 && !runner->HasPendingTask(); ++i)
+    base::PlatformThread::Sleep(base::Milliseconds(1));
+  const bool was_queued = runner->HasPendingTask();
+  selected = b;  // The first Workspace lease remains live.
+  runner->RunUntilIdle();
+  worker.join();
+  EXPECT_TRUE(was_queued);
+  EXPECT_FALSE(result);
+  EXPECT_TRUE(attempt->retired());
+  EXPECT_EQ(0, first.confirmation_posts());
+  EXPECT_EQ(0, second.confirmation_posts());
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeConfirmationRejectsLateInstallationSwitch) {
+  if (!welcome::HasWelcomeAssets())
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  JoinLoopbackHub first("default", "personal", kPersonalSyncProfile, "one",
+                        'a', FixtureSyncKey(1));
+  JoinLoopbackHub second("default", "personal", kPersonalSyncProfile, "two",
+                         'b', FixtureSyncKey(2));
+  first.SetConfirmed(false);
+  ASSERT_TRUE(first.Start());
+  ASSERT_TRUE(second.Start());
+  auto a = MakeJoinAccess(first, GetProfile()->GetPath(), 1);
+  auto b = MakeJoinAccess(second, GetProfile()->GetPath(), 2);
+  b.lease = MakeFixtureLease(second.origin(),
+      iroh::PipeTarget{.server_id = "replacement-server",
+                       .peer_node_id = "fixture-peer"}, 3);
+  auto selected = a;
+  bool switch_on_admission = false;
+  int selection_reads = 0;
+  auto roster = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&] {
+        // Initial confirmation checks selected and live routes. The next
+        // selected read is the queued worker's UI admission callback.
+        if (switch_on_admission && ++selection_reads == 3)
+          selected = b;
+        return std::vector<EdgeSyncPipeAccess>{selected, a};
+      }));
+  auto* contents = OpenPackagedWelcome(*GetProfile(), /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_EQ("owner-confirmation-required", content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default').then(binding => {
+      window.pendingBinding = binding; return binding.state;
+    })
+  )"));
+  switch_on_admission = true;
+  EXPECT_EQ("sync_unavailable", content::EvalJs(contents, R"(
+    magicanWelcome.join.confirmSyncBinding(window.pendingBinding)
+      .catch(error => error.code)
+  )"));
+  EXPECT_GE(selection_reads, 3);
+  EXPECT_EQ(0, first.confirmation_posts());
+  EXPECT_EQ(0, second.confirmation_posts());
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WithheldJoinAdmissionKeepsPublishedJournal) {
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  Profile* owner = GetProfile();
+  JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one",
+                      'a', FixtureSyncKey(1));
+  ASSERT_TRUE(hub.Start());
+  auto pipe = MakeJoinAccess(hub, owner->GetPath(), 1);
+  auto offer = hub.offer();
+  auto runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  auto attempt = base::MakeRefCounted<welcome::PairedJoinAttempt>();
+  attempt->SetAdmissionGuard(runner, base::BindRepeating([] { return true; }));
+  std::string journal;
+  auto outcome = welcome::PairedJoinOutcome::kNotSent;
+  const auto path = owner->GetPath();
+  std::thread worker([&] {
+    base::ScopedAllowBlockingForTesting allow_worker_blocking;
+    base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+    outcome = welcome::JoinPairedMemberships(
+        {}, base::ListValue().Append("default"), pipe, offer, false,
+        base::DictValue().Set("personal", false), base::DictValue(), attempt,
+        &journal);
+  });
+  worker.join();
+  EXPECT_EQ(welcome::PairedJoinOutcome::kMayHaveWritten, outcome);
+  ASSERT_FALSE(journal.empty());
+  EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(path).record);
+  EXPECT_TRUE(hub.join_posts().empty());
+  EXPECT_TRUE(runner->HasPendingTask());
+  runner->RunUntilIdle();
+  EXPECT_TRUE(hub.join_posts().empty());
+  EXPECT_EQ(journal, welcome::ReadPairedJoinJournal(path).record);
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,

@@ -16,6 +16,7 @@
 #include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
+#include "base/synchronization/lock.h"
 #include "base/synchronization/waitable_event.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -78,6 +79,19 @@ void PairedJoinAttempt::SetAdmissionGuard(
   guard_ = std::move(guard);
 }
 
+namespace {
+class AdmissionHandoff : public base::RefCountedThreadSafe<AdmissionHandoff> {
+ public:
+  base::Lock lock;
+  base::WaitableEvent done;
+  bool expired GUARDED_BY(lock) = false;
+  bool admitted GUARDED_BY(lock) = false;
+ private:
+  friend class base::RefCountedThreadSafe<AdmissionHandoff>;
+  ~AdmissionHandoff() = default;
+};
+}  // namespace
+
 bool PairedJoinAttempt::TryAdmit() {
   if (!guard_runner_)
     return TryAdmitUnchecked();
@@ -88,27 +102,43 @@ bool PairedJoinAttempt::TryAdmit() {
     }
     return TryAdmitUnchecked();
   }
-  base::WaitableEvent done;
-  bool admitted = false;
+  auto handoff = base::MakeRefCounted<AdmissionHandoff>();
   if (!guard_runner_->PostTask(FROM_HERE, base::BindOnce(
-          [](scoped_refptr<PairedJoinAttempt> attempt, bool* result,
-             base::WaitableEvent* done) {
-            if (!attempt->guard_.Run())
-              attempt->Retire();
-            else
-              *result = attempt->TryAdmitUnchecked();
-            done->Signal();
-          }, base::WrapRefCounted(this), &admitted, &done))) {
+          [](scoped_refptr<PairedJoinAttempt> attempt,
+             scoped_refptr<AdmissionHandoff> handoff) {
+            {
+              base::AutoLock lock(handoff->lock);
+              if (handoff->expired) {
+                handoff->done.Signal();
+                return;
+              }
+            }
+            const bool allowed = attempt->guard_.Run();
+            {
+              base::AutoLock lock(handoff->lock);
+              if (!handoff->expired && allowed)
+                handoff->admitted = attempt->TryAdmitUnchecked();
+              else
+                attempt->Retire();
+            }
+            handoff->done.Signal();
+          }, base::WrapRefCounted(this), handoff))) {
     Retire();
     return false;
   }
-  done.Wait();
-  return admitted;
+  const bool signaled = handoff->done.TimedWait(base::Seconds(1));
+  base::AutoLock lock(handoff->lock);
+  if (!signaled && !handoff->admitted) {
+    handoff->expired = true;
+    Retire();
+  }
+  return handoff->admitted;
 }
 
 std::optional<base::DictValue> FetchPairedSyncOffer(
     edge::EdgeSyncPipeAccess access,
-    std::optional<base::DictValue> offered) {
+    std::optional<base::DictValue> offered,
+    scoped_refptr<PairedJoinAttempt> confirmation_attempt) {
   if (!HasLivePairedOrigin(access) ||
       (offered && !IsOfferForPipe(*offered, access))) {
     return std::nullopt;
@@ -117,6 +147,8 @@ std::optional<base::DictValue> FetchPairedSyncOffer(
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
   constexpr char kOffersPath[] = "/api/magician/v2/browser-sync/join-offer";
   if (offered) {
+    if (!confirmation_attempt)
+      return std::nullopt;
     const auto* profile = offered->FindDict("profile");
     const auto* id = profile ? profile->FindString("id") : nullptr;
     const auto* label = profile ? profile->FindString("label") : nullptr;
@@ -138,8 +170,11 @@ std::optional<base::DictValue> FetchPairedSyncOffer(
     write.headers.emplace_back("Content-Type", "application/json");
     write.has_body = true;
     write.body = std::move(*body);
-    auto reply = transport->Send(write);
-    if (!reply.has_value() || reply->status != 204 || !access.lease->IsLive()) {
+    auto guarded = transport->SendWithAdmission(
+        write, base::BindRepeating(&PairedJoinAttempt::TryAdmit,
+                                   confirmation_attempt));
+    if (!guarded.response || guarded.response->status != 204 ||
+        !access.lease->IsLive()) {
       return std::nullopt;
     }
   }

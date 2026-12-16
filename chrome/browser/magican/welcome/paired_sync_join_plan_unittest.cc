@@ -7,11 +7,14 @@
 
 #include <optional>
 #include <string>
+#include <thread>
 #include <vector>
 
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/test/bind.h"
 #include "base/test/task_environment.h"
+#include "base/test/test_simple_task_runner.h"
 #include "testing/gtest/include/gtest/gtest.h"
 
 namespace magican::welcome {
@@ -67,6 +70,36 @@ TEST(PairedJoinAttemptTest, ChangedInstallationRetiresBeforeAdmission) {
   EXPECT_FALSE(attempt->may_have_written());
   selected = true;
   EXPECT_FALSE(attempt->TryAdmit());
+}
+
+TEST(PairedJoinAttemptTest, WithheldAdmissionExpiresAndLateCallbackCannotAdmit) {
+  auto runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+  attempt->SetAdmissionGuard(runner, base::BindRepeating([] { return true; }));
+  bool admitted = true;
+  std::thread worker([&] { admitted = attempt->TryAdmit(); });
+  worker.join();
+  EXPECT_FALSE(admitted);
+  EXPECT_TRUE(attempt->retired());
+  EXPECT_FALSE(attempt->may_have_written());
+  EXPECT_TRUE(runner->HasPendingTask());
+  runner->RunUntilIdle();
+  EXPECT_FALSE(attempt->may_have_written());
+}
+
+TEST(PairedJoinAttemptTest, TimedOutLaterAdmissionKeepsPriorSendUncertain) {
+  auto runner = base::MakeRefCounted<base::TestSimpleTaskRunner>();
+  auto attempt = base::MakeRefCounted<PairedJoinAttempt>();
+  attempt->SetAdmissionGuard(runner, base::BindRepeating([] { return true; }));
+  ASSERT_TRUE(attempt->TryAdmit());
+  bool admitted = true;
+  std::thread worker([&] { admitted = attempt->TryAdmit(); });
+  worker.join();
+  EXPECT_FALSE(admitted);
+  EXPECT_TRUE(attempt->retired());
+  EXPECT_TRUE(attempt->may_have_written());
+  runner->RunUntilIdle();
+  EXPECT_TRUE(attempt->may_have_written());
 }
 
 TEST(PairedSyncJoinPlanTest, PipeStampMustBeCanonical) {
