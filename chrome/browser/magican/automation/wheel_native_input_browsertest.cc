@@ -279,9 +279,9 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
       contents, embedded_test_server()->GetURL("/title1.html")));
   ASSERT_TRUE(content::ExecJs(contents, R"(
     document.body.innerHTML =
-      '<button style="position:fixed;left:0;top:0;width:100px;height:100px">' +
-      'Original control</button>';
-    document.querySelector('button').onpointerup = event => {
+      '<div role="button" style="position:fixed;left:0;top:0;width:100px;height:100px">' +
+      'Original control</div>';
+    document.querySelector('[role=button]').onpointerup = event => {
       if (event.isTrusted)
         event.currentTarget.textContent = 'Changed during release';
     };
@@ -332,9 +332,10 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
       }})",
       2, token);
   ASSERT_TRUE(client.received.Take());
-  EXPECT_EQ("Changed during release",
-            content::EvalJs(contents,
-                            "document.querySelector('button').textContent"));
+  EXPECT_EQ(
+      "Changed during release",
+      content::EvalJs(contents,
+                      "document.querySelector('[role=button]').textContent"));
 
   EXPECT_TRUE(registry
                   .ReadTapePointerRelease("lane", "execution", key, target,
@@ -398,6 +399,40 @@ IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,
   ASSERT_TRUE(client.received.Take());
   const auto editable_description = take(editable);
   EXPECT_FALSE(editable_description && editable_description->name);
+
+  ASSERT_TRUE(content::ExecJs(contents, R"(
+    document.body.innerHTML = `
+      <div id="capture" role="button"
+           style="position:fixed;left:0;top:0;width:100px;height:100px">Drag</div>
+      <div id="under-release" role="button"
+           style="position:fixed;left:150px;top:0;width:100px;height:100px">Other</div>
+    `;
+    const capturer = document.querySelector('#capture');
+    capturer.onpointerdown = e => capturer.setPointerCapture(e.pointerId);
+    capturer.onpointerup = e => { window.releaseRecipient = e.target.id; };
+  )"));
+  EXPECT_EQ("under-release",
+            content::EvalJs(contents, "document.elementFromPoint(180,20).id"));
+  ++command.command_id;
+  ASSERT_TRUE(registry.BeginTapeWorkAction(command, target));
+  const auto captured = host.PrepareTapePointerRelease(command);
+  ASSERT_FALSE(captured.is_empty());
+  channel->Send(R"({"id":6,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mousePressed","x":20,"y":20,"button":"left","buttons":1,"clickCount":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  channel->Send(R"({"id":7,"method":"Input.dispatchMouseEvent","params":{
+    "type":"mouseMoved","x":180,"y":20,"button":"none","buttons":1
+  }})");
+  ASSERT_TRUE(client.received.Take());
+  channel->SendWithPointerReleaseWitness(
+      R"({"id":8,"method":"Input.dispatchMouseEvent","params":{
+        "type":"mouseReleased","x":180,"y":20,"button":"left","buttons":0,"clickCount":1
+      }})",
+      8, captured);
+  ASSERT_TRUE(client.received.Take());
+  EXPECT_EQ("capture", content::EvalJs(contents, "window.releaseRecipient"));
+  EXPECT_FALSE(take(captured));
 }
 
 IN_PROC_BROWSER_TEST_F(WheelNativeInputBrowserTest,

@@ -1161,6 +1161,11 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
   // MouseEvents before dispatching the PointerEvent.  Otherwise, a DOM
   // modification through the PointerEvent handler gives a wrong sequence of
   // boundary MouseEvent.
+  const PointerId pointer_id = pointer_event->pointerId();
+  const bool witness_uncaptured_hit =
+      witness_hit_test && !mouse_event.pointer_release_witness.is_empty() &&
+      !pointer_capture_target_.Contains(pointer_id) &&
+      !pending_pointer_capture_target_.Contains(pointer_id);
   Element* effective_target = ProcessCaptureAndPositionOfPointerEvent(
       pointer_event, target, &mouse_event);
 
@@ -1195,7 +1200,8 @@ WebInputEventResult PointerEventManager::SendMousePointerEvent(
 
   // The regular release path supplies the hit-test result. Do not substitute
   // a different pointer-capture target or a recipient in a child document.
-  if (witness_hit_test && !mouse_event.pointer_release_witness.is_empty() &&
+  if (witness_uncaptured_hit && !pointer_capture_target_.Contains(pointer_id) &&
+      !pending_pointer_capture_target_.Contains(pointer_id) &&
       pointer_event->type() == event_type_names::kPointerup &&
       frame_->IsOutermostMainFrame() && target && effective_target == target &&
       target->isConnected() && !target->IsInShadowTree() &&
