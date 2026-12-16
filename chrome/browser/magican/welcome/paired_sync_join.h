@@ -122,6 +122,7 @@ std::optional<std::string> ReconcilePairedJoinJournal(
 PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     const base::ListValue& selected_workspaces,
+    const edge::EdgeSyncPipeAccess& primary_access,
     const base::DictValue& primary_offer,
     bool requires_verified_code,
     scoped_refptr<PairedJoinAttempt> attempt,

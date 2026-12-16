@@ -2334,7 +2334,20 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           ReplyError(callback_id, "sync_outcome_unknown", "The paired workspace is unavailable.");
           return;
         }
-        recovered.emplace_back(*pipe, offer->Clone());
+        const auto is_primary = row->FindBool("is_primary");
+        if (!is_primary) {
+          ReplyError(callback_id, "sync_outcome_unknown", "The earlier join could not be confirmed.");
+          return;
+        }
+        if (*is_primary) {
+          if (!SameConfirmedPairedOffer(*offer, *paired_offer_) ||
+              !SamePairedAccess(*pipe, *paired_offer_access_)) {
+            ReplyError(callback_id, "sync_outcome_unknown", "The primary join changed.");
+            return;
+          }
+        } else {
+          recovered.emplace_back(*pipe, offer->Clone());
+        }
       }
       multi_pipe_journal_ = *resolved;
       multi_pipe_staged_.clear();
@@ -2485,17 +2498,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     multi_pipe_retirement_ = base::MakeRefCounted<PairedJoinAttempt>();
     auto enroll = base::BindOnce(
         [](std::vector<PairedWorkspaceEnrollment> entries,
-           base::ListValue selected, base::DictValue primary_offer,
-           bool requires_code, scoped_refptr<PairedJoinAttempt> retirement) {
+           base::ListValue selected, edge::EdgeSyncPipeAccess primary_access,
+           base::DictValue primary_offer, bool requires_code,
+           scoped_refptr<PairedJoinAttempt> retirement) {
           std::string journal;
           const auto outcome = JoinPairedMemberships(
-              entries, selected, primary_offer, requires_code,
+              entries, selected, primary_access, primary_offer, requires_code,
               std::move(retirement), &journal);
           return std::make_pair(std::move(entries),
                                 std::make_pair(outcome, std::move(journal)));
         },
         std::move(*offers), pending_join_selection_.Clone(),
-        paired_offer_->Clone(), pending_join_requires_code_, multi_pipe_retirement_);
+        *paired_offer_access_, paired_offer_->Clone(), pending_join_requires_code_,
+        multi_pipe_retirement_);
     auto reply = base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self,
            content::WeakDocumentPtr document, base::Value callback_id,

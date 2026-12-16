@@ -562,18 +562,24 @@ std::optional<std::string> ReconcilePairedJoinJournal(
 PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
     const base::ListValue& selected_workspaces,
+    const edge::EdgeSyncPipeAccess& primary_access,
     const base::DictValue& primary_offer,
     bool requires_verified_code,
     scoped_refptr<PairedJoinAttempt> attempt,
     std::string* journal_record) {
   if (!attempt || !journal_record || enrollments.empty())
     return PairedJoinOutcome::kNotSent;
-  const base::FilePath profile_path = enrollments.front().first.owner_profile_path;
+  std::vector<PairedWorkspaceEnrollment> all;
+  for (const auto& [access, offer] : enrollments)
+    all.emplace_back(access, offer.Clone());
+  all.emplace_back(primary_access, primary_offer.Clone());
+  const base::FilePath profile_path = primary_access.owner_profile_path;
   if (profile_path.empty())
     return PairedJoinOutcome::kNotSent;
   base::ListValue rows;
   std::vector<std::string> ids;
-  for (const auto& [access, offer] : enrollments) {
+  for (size_t index = 0; index < all.size(); ++index) {
+    const auto& [access, offer] = all[index];
     const auto* profile = offer.FindDict("profile");
     const auto* sync_id = profile ? profile->FindString("id") : nullptr;
     const auto* binding = offer.FindDict("binding");
@@ -584,6 +590,7 @@ PairedJoinOutcome JoinPairedMemberships(
     ids.push_back(base::Uuid::GenerateRandomV4().AsLowercaseString());
     rows.Append(base::DictValue()
                     .Set("attempt_id", ids.back())
+                    .Set("is_primary", index + 1 == all.size())
                     .Set("offer", offer.Clone())
                     .Set("sync_profile", *sync_id)
                     .Set("binding", binding->Clone())
@@ -601,8 +608,8 @@ PairedJoinOutcome JoinPairedMemberships(
     return PairedJoinOutcome::kNotSent;
   *journal_record = *journal;
 
-  for (size_t i = 0; i < enrollments.size(); ++i) {
-    const auto& [access, offer] = enrollments[i];
+  for (size_t i = 0; i < all.size(); ++i) {
+    const auto& [access, offer] = all[i];
     if (attempt->retired() || !access.lease || !access.lease->IsLive()) {
       if (!attempt->may_have_written())
         ClearPairedJoinJournal(profile_path, *journal);
