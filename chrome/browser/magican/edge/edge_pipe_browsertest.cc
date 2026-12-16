@@ -739,6 +739,18 @@ IN_PROC_BROWSER_TEST_F(
   ASSERT_TRUE(primary_row->FindString("pipe_stamp"));
   ASSERT_TRUE(primary_row->FindDict("binding"));
 
+  // A change in the last offer must stop recovery before it queries or
+  // replays any earlier row, even when that earlier write already committed.
+  primary.ReplaceGrant('d');
+  EXPECT_FALSE(welcome::ReconcilePairedJoinJournal(
+      owner.GetPath(), {personal_pipe, work_pipe}, selection, primary_offer,
+      false, base::MakeRefCounted<welcome::PairedJoinAttempt>(), true));
+  EXPECT_EQ(secondary.receipt_reads(), 0);
+  EXPECT_EQ(secondary.join_posts().size(), 1u);
+  EXPECT_TRUE(primary.join_posts().empty());
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner.GetPath()).record, journal);
+  primary.ReplaceGrant('a');
+
   // Use a fresh attempt object and reopen the original durable record. The
   // committed secondary must only be looked up and the missing primary must
   // be sent with its original, previously persisted ID and binding.
