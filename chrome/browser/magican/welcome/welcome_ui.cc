@@ -3112,7 +3112,11 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                            scoped.sync_id, *join_key, /*restart=*/false);
       return;
     }
-    if (pending == scoped.pending && same_pipe(active)) {
+    const auto& pending = target->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref);
+    const auto active = sync::ActiveSyncSettings(*target);
+    if (pending == scoped.pending && active &&
+        active->route == sync::SyncRoute::kPipe &&
+        active->sync_profile_id == scoped.sync_id) {
       ResolveJavascriptCallback(
           callback_id,
           base::DictValue().Set("ok", true).Set("value", "applied"));
