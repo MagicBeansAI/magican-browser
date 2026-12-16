@@ -8,8 +8,8 @@ namespace magican::signals {
 
 namespace {
 
-// Verbatim from magicutor/extension/ambient_browsing.js:16-157 (meetable_bot
-// a61d33085). Only the chrome.runtime.sendMessage of :127-131 became
+// Adapted from magicutor/extension/ambient_browsing.js:16-157 (meetable_bot
+// a61d33085). Metadata skips HTML serialization. The chrome.runtime.sendMessage of :127-131 became
 // magican.ambientSignal(signal), the page-signals world's binding. The
 // history wrappers stay: they wrap this world's `history`, so page-initiated
 // pushState never reaches them and page_change fires on popstate only, as
@@ -40,44 +40,47 @@ constexpr std::string_view kAmbientScript = R"JS(
         }
     }
 
-    function domSummary() {
-        const q = (sel) => {
-            try {
-                return document.querySelectorAll(sel).length;
-            } catch (_) {
-                return 0;
+    function collectDomMetadata() {
+        const summary = {
+            formCount: 0,
+            inputCount: 0,
+            buttonCount: 0,
+            linkCount: 0,
+            headingCount: 0,
+            iframeCount: 0,
+            passwordInputCount: 0
+        };
+        const headings = [];
+        try {
+            // One document traversal supplies all structural counts and the
+            // same first five non-empty h1/h2 labels as the previous query.
+            for (const element of document.querySelectorAll(
+                'form,input,textarea,select,button,a,h1,h2,h3,h4,h5,h6,iframe'
+            )) {
+                const tag = element.localName;
+                if (tag === 'form') summary.formCount++;
+                if (tag === 'input' || tag === 'textarea' || tag === 'select') {
+                    summary.inputCount++;
+                }
+                if (tag === 'input' && element.matches('input[type="password"]')) {
+                    summary.passwordInputCount++;
+                }
+                if (tag === 'button') summary.buttonCount++;
+                if (tag === 'a') summary.linkCount++;
+                if (tag === 'iframe') summary.iframeCount++;
+                if (/^h[1-6]$/.test(tag)) summary.headingCount++;
+                if ((tag === 'h1' || tag === 'h2') && headings.length < 5) {
+                    const text = (element.textContent || '').trim();
+                    if (text.length > 0) {
+                        headings.push(text.length > 120 ? `${text.slice(0, 120)}…` : text);
+                    }
+                }
             }
-        };
-        return {
-            formCount: q('form'),
-            inputCount: q('input, textarea, select'),
-            buttonCount: q('button'),
-            linkCount: q('a'),
-            headingCount: q('h1, h2, h3, h4, h5, h6'),
-            iframeCount: q('iframe'),
-            passwordInputCount: q('input[type="password"]')
-        };
-    }
-
-    function topHeadings() {
-        try {
-            return [...document.querySelectorAll('h1, h2')]
-                .map((h) => (h.textContent || '').trim())
-                .filter((t) => t.length > 0)
-                .slice(0, 5)
-                .map((t) => (t.length > 120 ? `${t.slice(0, 120)}…` : t));
         } catch (_) {
-            return [];
+            // Never report an incomplete password scan as a safe page.
+            return null;
         }
-    }
-
-    function estimateDomBytes() {
-        try {
-            const html = document.documentElement?.outerHTML || '';
-            return new TextEncoder().encode(html).length;
-        } catch (_) {
-            return 0;
-        }
+        return { summary, headings };
     }
 
     function newId() {
@@ -89,11 +92,15 @@ constexpr std::string_view kAmbientScript = R"JS(
         const { url, origin } = safeUrl(location.href);
         if (!origin) return; // non-http / unparseable → skip
 
-        const summary = domSummary();
+        const metadata = collectDomMetadata();
+        if (!metadata) return;
+        const { summary, headings } = metadata;
         const title = (document.title || '').trim();
         const headingCount = summary.headingCount || 0;
-        const hasPasswordField = (summary.passwordInputCount || 0) > 0;
-        const domEstimatedBytes = estimateDomBytes();
+        const hasPasswordField = summary.passwordInputCount > 0;
+        // Avoid serializing the full DOM just to estimate its size. Unknown is
+        // safer than reporting zero as if it were a measured byte count.
+        const domEstimatedBytes = null;
         const signal = {
             signal_id: newId(),
             origin,
@@ -117,7 +124,7 @@ constexpr std::string_view kAmbientScript = R"JS(
                 dom_estimated_bytes: domEstimatedBytes,
                 heading_count: headingCount,
                 has_password_field: hasPasswordField,
-                headings: topHeadings(),
+                headings,
                 dom_summary: summary
             },
             dedupe_key: `browser:${origin}:${location.pathname}`,

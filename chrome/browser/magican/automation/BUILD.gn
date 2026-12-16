@@ -208,6 +208,7 @@ source_set("automation") {
     "//base",
     "//base:i18n",
     "//base/version_info",
+    "//ui/accessibility",
     "//chrome/app:generated_resources",
     "//chrome/browser:browser_process",
     "//chrome/browser/bookmarks",

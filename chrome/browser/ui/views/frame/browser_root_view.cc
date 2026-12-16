@@ -159,6 +159,21 @@ std::vector<GURL> GetURLsForDrop(const ui::DropTargetEvent& event) {
   return urls;
 }
 
+#if BUILDFLAG(IS_MAC)
+// These pasteboard hints only identify a candidate for tab reveal. They
+// cannot authorize navigation or delivery of any data to a renderer.
+std::optional<base::UnguessableToken> GetWebDragForTabReveal(
+    const ui::OSExchangeData& data) {
+  if (!data.IsRendererTainted() || data.IsFromPrivileged() || data.HasFile() ||
+      data.HasFileContents() ||
+      (!data.HasString() &&
+       !data.HasURL(ui::FilenameToURLPolicy::DO_NOT_CONVERT_FILENAMES))) {
+    return std::nullopt;
+  }
+  return data.GetChromeDragId();
+}
+#endif
+
 // Converts from `ui::DragDropTypes` to `::ui::mojom::DragOperation`.
 DragOperation GetDropEffect(const ui::DropTargetEvent& event) {
   const int source_ops = event.source_operations();
@@ -234,6 +249,13 @@ bool BrowserRootView::CanDrop(const ui::OSExchangeData& data) {
     return false;
   }
 
+#if BUILDFLAG(IS_MAC)
+  // The destination may be a page field even if paste-and-go is unavailable.
+  if (GetWebDragForTabReveal(data)) {
+    return true;
+  }
+#endif
+
   // If there is a URL, we'll allow the drop.
   if (data.HasURL(ui::FilenameToURLPolicy::CONVERT_FILENAMES)) {
     return true;
@@ -259,11 +281,23 @@ void BrowserRootView::OnDragEntered(const ui::DropTargetEvent& event) {
   }
 
   // Avoid crashing while the tab strip is being initialized or is empty.
-  content::WebContents* web_contents =
-      browser_view_->browser()->GetTabStripModel()->GetActiveWebContents();
-  if (!web_contents) {
+  auto* model = browser_view_->browser()->GetTabStripModel();
+  if (!model->GetActiveWebContents()) {
     return;
   }
+
+#if BUILDFLAG(IS_MAC)
+  if (auto id = GetWebDragForTabReveal(event.data())) {
+    auto& drag = drop_info_->web_drag.emplace();
+    drag.id = *id;
+    if (drag.id != revealed_web_drag_) {
+      drag.active_on_entry = model->GetActiveTab()->GetWeakPtr();
+      drag.deactivation = model->GetActiveTab()->RegisterWillDeactivate(
+          base::BindRepeating(&BrowserRootView::OnWebDragTabDeactivated,
+                              weak_ptr_factory_.GetWeakPtr()));
+    }
+  }
+#endif
 
   // Filter all the URLs.
   base::ThreadPool::PostTaskAndReplyWithResult(
@@ -287,14 +321,44 @@ int BrowserRootView::OnDragUpdated(const ui::DropTargetEvent& event) {
     }
     drop_info_->target = drop_target;
 
-    if (drop_info_->filtering_complete && !drop_info_->urls.empty()) {
-      drop_info_->index =
-          GetDropIndexForEvent(event, event.data(), drop_target);
-    } else {
-      drop_info_->index.reset();
+    bool can_navigate =
+        drop_info_->filtering_complete && !drop_info_->urls.empty();
+    bool can_reveal = false;
+#if BUILDFLAG(IS_MAC)
+    auto& drag = drop_info_->web_drag;
+    auto* model = browser_view_->browser()->GetTabStripModel();
+    if (drag) {
+      can_navigate = can_navigate && drag->active_on_entry &&
+                     drag->active_on_entry.get() == model->GetActiveTab();
+      can_reveal = !model->empty() && drop_target != toolbar();
+      drag->replacement.reset();
     }
+#endif
 
-    drop_target->HandleDragUpdate(drop_info_->index);
+    // A stationary drag may never produce another update. Feed the existing
+    // spring-load timer even while navigation filtering is pending.
+    std::optional<DropIndex> hover;
+    if (can_navigate || can_reveal) {
+      hover = GetDropIndexForEvent(event, event.data(), drop_target);
+    }
+#if BUILDFLAG(IS_MAC)
+    if (drag && hover) {
+      if (hover->relative_to_index ==
+          DropIndex::RelativeToIndex::kReplaceIndex) {
+        if (!model->ContainsIndex(hover->index)) {
+          hover.reset();
+        } else if (can_navigate) {
+          drag->replacement = model->GetTabAtIndex(hover->index)->GetWeakPtr();
+        } else if (hover->index == model->active_index()) {
+          hover.reset();
+        }
+      } else if (!can_navigate) {
+        hover.reset();
+      }
+    }
+#endif
+    drop_info_->index = can_navigate ? hover : std::nullopt;
+    drop_target->HandleDragUpdate(hover);
     return drop_info_->index ? static_cast<int>(GetDropEffect(event))
                              : ui::DragDropTypes::DRAG_NONE;
   }
@@ -302,6 +366,19 @@ int BrowserRootView::OnDragUpdated(const ui::DropTargetEvent& event) {
   OnDragExited();
   return ui::DragDropTypes::DRAG_NONE;
 }
+
+#if BUILDFLAG(IS_MAC)
+void BrowserRootView::OnWebDragTabDeactivated(tabs::TabInterface* tab) {
+  // No movement is required after the hover timer fires. Latch the change
+  // even if the original tab becomes active again before the next event.
+  if (drop_info_ && drop_info_->web_drag &&
+      drop_info_->web_drag->active_on_entry.get() == tab) {
+    revealed_web_drag_ = drop_info_->web_drag->id;
+    drop_info_->web_drag->active_on_entry.reset();
+    drop_info_->index.reset();
+  }
+}
+#endif
 
 void BrowserRootView::OnDragExited() {
   drop_info_.reset();
@@ -313,10 +390,22 @@ views::View::DropCallback BrowserRootView::GetDropCallback(
     return base::DoNothing();
   }
 
-  // Moving `drop_info_` ensures we call HandleDragExited() on |drop_info_|'s
-  // |target| when this function returns.
-  return base::BindOnce(&BrowserRootView::NavigateToDroppedUrls,
-                        weak_ptr_factory_.GetWeakPtr(), std::move(drop_info_));
+  // End hover now. A deferred callback must neither keep a timer armed
+  // nor hold a raw pointer to a target that the browser can destroy.
+  auto drop_info = std::move(drop_info_);
+  auto weak_this = weak_ptr_factory_.GetWeakPtr();
+#if BUILDFLAG(IS_MAC)
+  if (drop_info->web_drag) {
+    drop_info->web_drag->deactivation = {};
+  }
+#endif
+  if (drop_info->target) {
+    auto* target = drop_info->target.get();
+    drop_info->target = nullptr;
+    target->HandleDragExited();
+  }
+  return base::BindOnce(&BrowserRootView::NavigateToDroppedUrls, weak_this,
+                        std::move(drop_info));
 }
 
 bool BrowserRootView::OnMouseWheel(const ui::MouseWheelEvent& event) {
@@ -629,9 +718,27 @@ void BrowserRootView::NavigateToDroppedUrls(
 
   // If the insertion point is off the end of the actual tab count, something
   // went wrong between when the drop was calculated and now. Bail.
-  if (drop_info->index->index > model->count()) {
+  if (drop_info->index->index < 0 || drop_info->index->index > model->count()) {
     return;
   }
+
+#if BUILDFLAG(IS_MAC)
+  // Activation can happen after the last pointer update or while a drop
+  // callback is pending. Never turn that reveal into a navigation.
+  if (auto& drag = drop_info->web_drag) {
+    if (!drag->active_on_entry ||
+        drag->active_on_entry.get() != model->GetActiveTab()) {
+      return;
+    }
+    if (drop_info->index->relative_to_index ==
+            DropIndex::RelativeToIndex::kReplaceIndex &&
+        (!drag->replacement || !model->ContainsIndex(drop_info->index->index) ||
+         drag->replacement.get() !=
+             model->GetTabAtIndex(drop_info->index->index))) {
+      return;
+    }
+  }
+#endif
 
   // To handle the four permutations of (one URL, multiple URLs) × (insert
   // between tabs, replace tab), process the dropped URLs in two phases.
@@ -649,6 +756,9 @@ void BrowserRootView::NavigateToDroppedUrls(
 
   if (drop_info->index->relative_to_index ==
       DropIndex::RelativeToIndex::kReplaceIndex) {
+    if (!model->ContainsIndex(insertion_index)) {
+      return;
+    }
     NavigateParams params(browser_view_->browser(), urls[0],
                           ui::PAGE_TRANSITION_LINK);
     params.tabstrip_index = insertion_index;

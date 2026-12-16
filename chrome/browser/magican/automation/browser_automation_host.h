@@ -88,6 +88,7 @@ class BrowserAutomationHost : public AutomationHost,
                               public magican::menus::AutomationLink {
  public:
   BrowserAutomationHost();
+  explicit BrowserAutomationHost(Driver driver);
   BrowserAutomationHost(const BrowserAutomationHost&) = delete;
   BrowserAutomationHost& operator=(const BrowserAutomationHost&) = delete;
   ~BrowserAutomationHost() override;
@@ -163,6 +164,12 @@ class BrowserAutomationHost : public AutomationHost,
                           const std::string& lesson_id,
                           const std::string& tab_revision);
   std::optional<uint64_t> WheelMutationRevision(TabKey tab) const override;
+  std::optional<TabKey> LiveTarget(std::string_view target_id) const override {
+    return FindWheelHandoffTab(target_id);
+  }
+  std::optional<std::string> LiveRevision(const std::string& lane,
+                                          TabKey tab) override;
+  std::string LiveDocument(TabKey tab) const override;
   bool IsTabVisible(TabKey tab) const override;
   int ComposerBottomInset(TabKey tab) const override;
   bool HasNativeScroll() const override;
@@ -333,6 +340,10 @@ class BrowserAutomationHost : public AutomationHost,
   void OnLaneRunOpened(const std::string& lane) override;
   void OnLaneRevoked(const std::string& lane) override;
   void OnLaneRunEnded(const std::string& lane) override;
+  void OnTabControlChanged(TabKey tab) override;
+  void OnTabLaneChanged(TabKey tab,
+                        const std::optional<std::string>& lane) override;
+  void StopLiveObservation(TabKey tab);
   void OnLaneConnectionsChanged(const std::string& lane, int live) override;
 
  private:

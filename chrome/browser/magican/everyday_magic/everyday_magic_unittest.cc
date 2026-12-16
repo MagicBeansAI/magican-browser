@@ -244,31 +244,37 @@ TEST(EmSwitchTest, OffRefreshRetiresStreamWithDelayedCorrespondenceOn) {
 }
 
 TEST(EmSelectTest, FloorClipDedupAndUtf8) {
-  std::string prefix;
+  std::string digest;
   base::TimeTicks last;
-  EXPECT_FALSE(ConsiderSelect("short", false, At(10), &last, &prefix));
+  EXPECT_FALSE(ConsiderSelect("short", false, At(10), &last, &digest));
   EXPECT_FALSE(
-      ConsiderSelect("hello world!", true, At(10), &last, &prefix));
+      ConsiderSelect("hello world!", true, At(10), &last, &digest));
   EXPECT_FALSE(ConsiderSelect("hello \xff world", false, At(10), &last,
-                              &prefix));
+                              &digest));
 
   const std::optional<std::string> first =
-      ConsiderSelect("hello world!", false, At(10), &last, &prefix);
+      ConsiderSelect("hello world!", false, At(10), &last, &digest);
   ASSERT_TRUE(first);
   EXPECT_EQ(*first, "hello world!");
   EXPECT_FALSE(
-      ConsiderSelect("hello world!", false, At(69), &last, &prefix));
+      ConsiderSelect("hello world!", false, At(69), &last, &digest));
   const std::optional<std::string> later =
-      ConsiderSelect("hello world!", false, At(70), &last, &prefix);
+      ConsiderSelect("hello world!", false, At(70), &last, &digest);
   ASSERT_TRUE(later);
 
   const std::optional<std::string> other =
-      ConsiderSelect("another phrase", false, At(71), &last, &prefix);
+      ConsiderSelect("another phrase", false, At(71), &last, &digest);
   ASSERT_TRUE(other);
   EXPECT_EQ(*other, "another phrase");
 
+  EXPECT_EQ(digest.size(), 64u);
+  const std::string common = Repeat('a', 60);
+  EXPECT_TRUE(ConsiderSelect(common + "one", false, At(72), &last, &digest));
+  EXPECT_TRUE(ConsiderSelect(common + "two", false, At(73), &last, &digest));
+  EXPECT_FALSE(ConsiderSelect(common + "two", false, At(74), &last, &digest));
+
   const std::optional<std::string> clipped =
-      ConsiderSelect(Repeat('a', 1600), false, At(200), &last, &prefix);
+      ConsiderSelect(Repeat('a', 1600), false, At(200), &last, &digest);
   ASSERT_TRUE(clipped);
   EXPECT_EQ(clipped->size(), 1500u);
 }

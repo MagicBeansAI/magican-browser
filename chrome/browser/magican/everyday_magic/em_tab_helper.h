@@ -151,7 +151,9 @@ class EmTabHelper : public content::WebContentsObserver,
                           const std::vector<gfx::Rect>& line_rects);
   std::optional<std::string> CurrentSanitized() const;
   std::string PageTitle() const;
-  bool Send(MomentDraft draft, uint64_t flight = 0);
+  bool Send(MomentDraft draft,
+            uint64_t flight,
+            std::string selection_sha256 = {});
   void CommitDwell(base::TimeTicks now,
                    base::TimeDelta elapsed,
                    std::string_view url);
@@ -268,7 +270,7 @@ class EmTabHelper : public content::WebContentsObserver,
   base::TimeTicks last_select_;
   base::TimeTicks select_credit_until_;
   base::TimeTicks scroll_credit_until_;
-  std::string last_prefix_;
+  std::string last_digest_;
   std::string pending_selection_;
   content::GlobalRenderFrameHostId input_frame_;
   content::GlobalRenderFrameHostId select_credit_frame_;

@@ -35,6 +35,7 @@ constexpr auto kBrowserLevel =
         {"Magican.observeLane", BrowserLevelAction::kObserveLane},
         {"Magican.peerGrantReleaseAcknowledged",
          BrowserLevelAction::kPeerGrantReleaseAcknowledged},
+        {"Magican.liveRevision", BrowserLevelAction::kLiveRevision},
         {"Magican.readWheelDriver", BrowserLevelAction::kReadWheelDriver},
         {"Magican.snapshotStructure", BrowserLevelAction::kSnapshotStructure},
         {"Magican.readNative", BrowserLevelAction::kReadNative},

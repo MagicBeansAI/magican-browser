@@ -8,14 +8,22 @@
 #include <memory>
 #include <optional>
 
+#include "base/callback_list.h"
 #include "base/functional/callback_forward.h"
 #include "base/gtest_prod_util.h"
 #include "base/memory/raw_ptr.h"
+#include "base/memory/weak_ptr.h"
+#include "base/unguessable_token.h"
+#include "build/build_config.h"
 #include "ui/base/metadata/metadata_header_macros.h"
 #include "ui/views/widget/root_view.h"
 
 class BrowserView;
 class ToolbarView;
+
+namespace tabs {
+class TabInterface;
+}
 
 namespace ui {
 class OSExchangeData;
@@ -119,7 +127,23 @@ class BrowserRootView : public views::internal::RootView {
 
     // Set to true when the filtering of the URLs being dropped is complete.
     bool filtering_complete = false;
+
+#if BUILDFLAG(IS_MAC)
+    // A web drag can traverse several tabs on its way to an editable field.
+    // Once the active tab changes, suppress navigation for this gesture.
+    struct WebDrag {
+      base::UnguessableToken id;
+      base::WeakPtr<tabs::TabInterface> active_on_entry;
+      base::WeakPtr<tabs::TabInterface> replacement;
+      base::CallbackListSubscription deactivation;
+    };
+    std::optional<WebDrag> web_drag;
+#endif
   };
+
+#if BUILDFLAG(IS_MAC)
+  void OnWebDragTabDeactivated(tabs::TabInterface* tab);
+#endif
 
   // Converts `event` from the hosts coordinate system to the view's
   // coordinate system, and gets the `DropIndex` for the drop.
@@ -160,6 +184,12 @@ class BrowserRootView : public views::internal::RootView {
   int scroll_remainder_y_ = 0;
 
   std::unique_ptr<DropInfo> drop_info_;
+
+#if BUILDFLAG(IS_MAC)
+  // Moving between browser chrome and page content ends a Views drag, but
+  // the native drag can reenter this window. Retain only its opaque ID.
+  base::UnguessableToken revealed_web_drag_;
+#endif
 
   base::OnceClosure on_filtering_complete_closure_;
 

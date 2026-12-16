@@ -21,6 +21,7 @@
 #include "chrome/common/magican/native_control.mojom.h"
 #include "content/public/renderer/render_frame.h"
 #include "content/public/renderer/render_frame_observer.h"
+#include "crypto/hash.h"
 #include "mojo/public/cpp/bindings/associated_receiver_set.h"
 #include "third_party/blink/public/common/associated_interfaces/associated_interface_registry.h"
 #include "third_party/blink/public/mojom/forms/form_control_type.mojom-shared.h"
@@ -192,6 +193,41 @@ std::optional<std::string> TapeButtonName(const blink::WebElement& element) {
     return std::nullopt;
   }
   return name.Utf8();
+}
+
+// Re-read in Blink after layout and scrolling. A document and node can
+// survive a relabel, focus transfer or edit while the IPC is in flight.
+bool MatchesObservation(const blink::WebElement& element,
+                        const NativeControlTarget& target,
+                        NativeControlAction action) {
+  const auto& expected = target.observed;
+  if (!expected) {
+    return true;  // Selector-prepared controls keep their existing contract.
+  }
+  if (expected->name.empty() || expected->name.size() > 160 ||
+      (action != NativeControlAction::kActivate &&
+       action != NativeControlAction::kEdit)) {
+    return false;
+  }
+  auto document = element.GetDocument();
+  blink::WebAXContext context(document, ui::kAXModeWebContentsOnly);
+  context.UpdateAXForAllDocuments();
+  auto object = blink::WebAXObject::FromWebNode(element);
+  auto focus = blink::WebAXObject::FromWebDocumentFocused(document);
+  const auto role = action == NativeControlAction::kEdit
+                        ? ax::mojom::Role::kTextField
+                        : ax::mojom::Role::kButton;
+  if (object.IsDetached() || object.IsIgnored() || !object.IsIncludedInTree() ||
+      object.AxID() != target.node_id || object.Role() != role ||
+      focus.IsDetached() || focus.AxID() != expected->focus_id) {
+    return false;
+  }
+  const auto name = object.GetName();
+  const auto value = object.GetValueForControl();
+  return name.length() <= 160 && value.length() <= 256 &&
+         name.Utf8() == expected->name &&
+         std::ranges::equal(crypto::hash::Sha256(value.Utf8()),
+                            expected->value_digest);
 }
 
 std::string_view TapePointerRole(const blink::WebElement& element) {
@@ -435,7 +471,8 @@ class NativeControlAgent final : public content::RenderFrameObserver,
       return;
     }
     std::move(callback).Run(
-        NativeControlTarget::New(doc.Token(), matches[0].GetDomNodeId()));
+        NativeControlTarget::New(doc.Token(), matches[0].GetDomNodeId(),
+                                 /*observed=*/nullptr));
   }
 
   void Dispatch(mojom::NativeControlTargetPtr target,
@@ -482,6 +519,13 @@ class NativeControlAgent final : public content::RenderFrameObserver,
       }
     }
 
+    if (target->observed &&
+        (describe_for_tape || !MatchesObservation(element, *target, action) ||
+         !IsAllowedControl(*frame, element, action) ||
+         base::TimeTicks::Now() >= deadline)) {
+      std::move(callback).Run(NativeControlDispatch::kRejected, std::nullopt);
+      return;
+    }
     switch (action) {
       case NativeControlAction::kActivate: {
         auto name = describe_for_tape ? TapeButtonName(element) : std::nullopt;
