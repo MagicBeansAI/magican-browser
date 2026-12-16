@@ -157,9 +157,7 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
 
   // The DevTools loader token returned for this navigation (empty when the
   // handle does not carry one).
-  virtual base::UnguessableToken GetDevToolsNavigationToken() const {
-    return {};
-  }
+  virtual base::UnguessableToken GetDevToolsNavigationToken() const;
 
   // Get the page UKM ID that will be in use once this navigation fully commits
   // (typically the eventual value of
@@ -564,7 +562,7 @@ class CONTENT_EXPORT NavigationHandle : public base::SupportsUserData {
 
   // Transport evidence set by the Network Service for a live anonymous
   // main-resource response. This does not classify the document as public.
-  virtual bool HasAnonymousDirectNetworkResponse() const { return false; }
+  virtual bool HasAnonymousDirectNetworkResponse() const;
 
   // Returns the headers used for this request.
   virtual const net::HttpRequestHeaders& GetRequestHeaders() = 0;

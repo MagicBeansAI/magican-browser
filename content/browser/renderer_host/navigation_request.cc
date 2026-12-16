@@ -11024,6 +11024,10 @@ bool NavigationRequest::HasPrefetchedAlternativeSubresourceSignedExchange() {
   return !commit_params_->prefetched_signed_exchanges.empty();
 }
 
+base::UnguessableToken NavigationRequest::GetDevToolsNavigationToken() const {
+  return devtools_navigation_token_;
+}
+
 int64_t NavigationRequest::GetNavigationId() const {
   return navigation_id_;
 }

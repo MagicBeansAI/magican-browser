@@ -59,4 +59,14 @@ DevToolsAgentHostClient::GetPeerMetadata() {
   return {};
 }
 
+base::UnguessableToken DevToolsAgentHostClient::TakePointerReleaseWitnessToken(
+    int call_id) {
+  return {};
+}
+
+base::UnguessableToken DevToolsAgentHostClient::TakeTapeInputWitnessToken(
+    int call_id) {
+  return {};
+}
+
 }  // namespace content

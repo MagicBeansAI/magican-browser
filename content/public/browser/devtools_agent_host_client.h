@@ -84,15 +84,11 @@ class CONTENT_EXPORT DevToolsAgentHostClient {
 
   // In-process correlation for an exact root mouse command. Protocol
   // parameters never supply this metadata.
-  virtual base::UnguessableToken TakePointerReleaseWitnessToken(int call_id) {
-    return {};
-  }
+  virtual base::UnguessableToken TakePointerReleaseWitnessToken(int call_id);
 
   // In-process correlation for an admitted root input witness (wheel, key,
   // touch end or text commit). Never read from protocol parameters.
-  virtual base::UnguessableToken TakeTapeInputWitnessToken(int call_id) {
-    return {};
-  }
+  virtual base::UnguessableToken TakeTapeInputWitnessToken(int call_id);
 
   // Returns "DevTools" | "Extension" | "RemoteDebugger" | "Other", which is
   // used to emit to the correct UMA histogram.
