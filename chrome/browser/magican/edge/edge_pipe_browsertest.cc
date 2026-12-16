@@ -43,7 +43,7 @@
 #include "chrome/browser/magican/edge/edge_browser.h"
 #include "chrome/browser/magican/edge/edge_enrollment.h"
 #include "chrome/browser/magican/edge/edge_service.h"
-#include "chrome/browser/magican/sync/magican_sync_pipe_access.h"
+#include "chrome/browser/magican/sync/magican_sync_key.h"
 #include "chrome/browser/magican/sync/magican_sync_routes.h"
 #include "chrome/browser/magican/welcome/paired_join_journal.h"
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
@@ -486,7 +486,32 @@ class JoinLoopbackHub {
     return receipt_reads_;
   }
 
+  void DropNextReceiptReply() {
+    base::AutoLock lock(lock_);
+    drop_receipt_reply_ = true;
+  }
+
+  // Model the hub's durable receipt after the browser PRE_ process exits.
+  void RestoreCommittedReceipt(std::string_view id) {
+    base::AutoLock lock(lock_);
+    CommitReceipt(id);
+  }
+
  private:
+  base::DictValue CommitReceipt(std::string_view id)
+      EXCLUSIVE_LOCKS_REQUIRED(lock_) {
+    auto receipt = base::DictValue()
+                       .Set("state", "committed")
+                       .Set("attempt_id", id)
+                       .Set("pipe_stamp", *offer_.FindString("pipe_stamp"))
+                       .Set("id", profile_id_)
+                       .Set("sign_in_binding", offer_.FindDict("binding")->Clone())
+                       .Set("joined", true);
+    receipts_.Set(id, receipt.Clone());
+    offer_.FindDict("profile")->Set("joined", true);
+    return receipt;
+  }
+
   static std::string MakeNigoriResponse(const sync::SyncKey& key) {
     sync_pb::ClientToServerResponse response;
     response.set_error_code(sync_pb::SyncEnums::SUCCESS);
@@ -533,6 +558,9 @@ class JoinLoopbackHub {
           !net::GetValueForKeyInQuery(request.GetURL(), "attempt_id", &id)) {
         return JsonReply(net::HTTP_CONFLICT);
       }
+      if (std::exchange(drop_receipt_reply_, false)) {
+        return std::make_unique<RawHttpResponse>("", "");
+      }
       const auto* receipt = receipts_.FindDict(id);
       if (!receipt) {
         return JoinJsonReply(net::HTTP_NOT_FOUND,
@@ -577,15 +605,7 @@ class JoinLoopbackHub {
     if (!id || !base::Uuid::ParseLowercase(*id).is_valid()) {
       return JsonReply(net::HTTP_BAD_REQUEST);
     }
-    auto receipt = base::DictValue()
-                       .Set("state", "committed")
-                       .Set("attempt_id", *id)
-                       .Set("pipe_stamp", stamp)
-                       .Set("id", profile_id_)
-                       .Set("sign_in_binding", binding->Clone())
-                       .Set("joined", true);
-    receipts_.Set(*id, receipt.Clone());
-    offer_.FindDict("profile")->Set("joined", true);
+    auto receipt = CommitReceipt(*id);
     if (std::exchange(drop_join_reply_, false)) {
       return std::make_unique<RawHttpResponse>("", "");
     }
@@ -603,6 +623,7 @@ class JoinLoopbackHub {
   std::vector<std::string> join_posts_ GUARDED_BY(lock_);
   bool drop_join_reply_ GUARDED_BY(lock_) = false;
   bool drop_nigori_reply_ GUARDED_BY(lock_) = false;
+  bool drop_receipt_reply_ GUARDED_BY(lock_) = false;
   int nigori_reads_ GUARDED_BY(lock_) = 0;
   int receipt_reads_ GUARDED_BY(lock_) = 0;
   const std::string nigori_payload_;
@@ -664,6 +685,30 @@ class EdgePipeBrowserTest : public InProcessBrowserTest {
 
   void RetireFixtureLease(const EdgeSyncPipeAccess& access) {
     access.lease->live_.store(false);
+  }
+
+  content::WebContents* OpenPackagedWelcome(Profile& owner,
+                                            bool first_run = false) {
+    const base::CommandLine startup(base::CommandLine::NO_PROGRAM);
+    if (first_run) {
+      welcome::PrepareFirstRunWelcome(owner, startup, /*is_first_run=*/true);
+    }
+    content::WebContentsAddedObserver opened;
+    {
+      // Confine the startup install-event lookup to this fixture.
+      base::ScopedAllowBlockingForTesting allow_blocking;
+      const base::ScopedPathOverride executable(
+          base::FILE_EXE, owner.GetPath().AppendASCII("fixture-browser"),
+          /*should_skip_check=*/true);
+      welcome::MaybeShowWelcomeOnStartup(owner, startup,
+                                         /*allow_dev_preview=*/false);
+    }
+    base::test::ScopedRunLoopTimeout timeout(FROM_HERE, base::Seconds(5));
+    auto* contents = opened.GetWebContents();
+    if (!contents || !content::WaitForLoadStop(contents)) {
+      return nullptr;
+    }
+    return contents;
   }
 };
 
@@ -825,19 +870,27 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
 
   JoinLoopbackHub primary("default", "personal", kPersonalSyncProfile, "one",
                           'a', FixtureSyncKey(1));
+  JoinLoopbackHub secondary("work", "work", kWorkSyncProfile, "two", 'b',
+                            FixtureSyncKey(2));
   ASSERT_TRUE(primary.Start());
-  const auto pipe = MakeJoinAccess(primary, owner->GetPath(), 1);
+  ASSERT_TRUE(secondary.Start());
+  const auto personal_pipe = MakeJoinAccess(primary, owner->GetPath(), 1);
+  const auto work_pipe = MakeJoinAccess(secondary, owner->GetPath(), 2);
+  std::vector<welcome::PairedWorkspaceEnrollment> secondaries;
+  secondaries.emplace_back(work_pipe, secondary.offer());
   primary.DropNextJoinReply();
   std::string journal;
   EXPECT_EQ(welcome::JoinPairedMemberships(
-                {}, base::ListValue().Append("default"), pipe, primary.offer(),
-                false, base::DictValue().Set("personal", false),
+                secondaries, base::ListValue().Append("default").Append("work"),
+                personal_pipe, primary.offer(), false,
+                base::DictValue().Set("personal", false).Set("work", true),
                 base::DictValue(),
                 base::MakeRefCounted<welcome::PairedJoinAttempt>(), &journal),
             welcome::PairedJoinOutcome::kMayHaveWritten);
   ASSERT_EQ(primary.join_posts().size(), 1u);
-  EXPECT_TRUE(primary.offer().FindDict("profile")->FindBool("joined")
-                  .value_or(false));
+  ASSERT_EQ(secondary.join_posts().size(), 1u);
+  EXPECT_EQ(primary.offer().FindDict("profile")->FindBool("joined"), true);
+  EXPECT_EQ(secondary.offer().FindDict("profile")->FindBool("joined"), true);
   EXPECT_FALSE(journal.empty());
   EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record, journal);
 }
@@ -856,29 +909,197 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   base::ScopedAllowBlockingForTesting allow_blocking;
   const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
   ASSERT_EQ(saved.state, welcome::PairedJournalState::kPresent);
-  ASSERT_FALSE(saved.record.empty());
-
-  // The browser-test command line normally suppresses startup Welcome.
-  // Use normal launch switches and keep installer-event lookup in the
-  // isolated browser-test profile directory.
-  const base::CommandLine startup(base::CommandLine::NO_PROGRAM);
-  content::WebContentsAddedObserver opened;
-  {
-    const base::ScopedPathOverride executable(
-        base::FILE_EXE, owner->GetPath().AppendASCII("fixture-browser"),
-        /*should_skip_check=*/true);
-    welcome::MaybeShowWelcomeOnStartup(*owner, startup,
-                                       /*allow_dev_preview=*/false);
+  const auto plan = base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(plan);
+  JoinLoopbackHub primary("default", "personal", kPersonalSyncProfile, "one",
+                          'a', FixtureSyncKey(1));
+  JoinLoopbackHub secondary("work", "work", kWorkSyncProfile, "two", 'b',
+                            FixtureSyncKey(2));
+  for (auto* hub : {&primary, &secondary}) {
+    const auto* row = FindJournalRow(*plan, hub->workspace());
+    ASSERT_TRUE(row);
+    const auto* id = row->FindString("attempt_id");
+    ASSERT_TRUE(id);
+    hub->RestoreCommittedReceipt(*id);
+    ASSERT_TRUE(hub->Start());
   }
-  base::test::ScopedRunLoopTimeout timeout(FROM_HERE, base::Seconds(5));
-  auto* contents = opened.GetWebContents();
+  const auto personal_pipe = MakeJoinAccess(primary, owner->GetPath(), 3);
+  const auto work_pipe = MakeJoinAccess(secondary, owner->GetPath(), 4);
+  const auto replacement = MakeJoinAccess(secondary, owner->GetPath(), 5);
+  bool replace_after_receipt = true;
+  auto roster = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&]() -> std::vector<EdgeSyncPipeAccess> {
+        return {personal_pipe,
+                replace_after_receipt && secondary.receipt_reads() > 0
+                    ? replacement : work_pipe};
+      }));
+
+  auto* contents = OpenPackagedWelcome(*owner);
   ASSERT_TRUE(contents);
   ASSERT_TRUE(welcome::IsPackagedWelcomeWindow(*contents));
-  ASSERT_TRUE(content::WaitForLoadStop(contents));
-  EXPECT_EQ(contents->GetLastCommittedURL(), GURL(welcome::kWelcomeUrl));
-  EXPECT_TRUE(owner->GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
+  ASSERT_EQ(contents->GetLastCommittedURL(), GURL(welcome::kWelcomeUrl));
+  ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal').then(value => value.profileId)
+  )"));
+  const char kFinish[] = R"(
+    magicanWelcome.join.finish(['default', 'work']).catch(error => error.code)
+  )";
+  // The worker received both receipts over the captured roster. Before the
+  // UI can stage, its live roster has a replacement Work lease with the
+  // same tuple and stamp. It must not substitute it for the captured lease.
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  EXPECT_EQ(primary.receipt_reads(), 1);
+  EXPECT_EQ(secondary.receipt_reads(), 1);
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
   EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
             saved.record);
+
+  replace_after_receipt = false;
+  EXPECT_EQ("wrong_code", content::EvalJs(contents, kFinish));
+  EXPECT_EQ(primary.receipt_reads(), 2);
+  EXPECT_EQ(secondary.receipt_reads(), 2);
+  EXPECT_EQ(primary.nigori_reads(), 0);
+  EXPECT_EQ(secondary.nigori_reads(), 0);
+  EXPECT_TRUE(primary.join_posts().empty());
+  EXPECT_TRUE(secondary.join_posts().empty());
+  EXPECT_TRUE(owner->GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
+            saved.record);
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeVerifiesDistinctCodesBeforeMembership) {
+  if (!welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  }
+  Profile* owner = GetProfile();
+  const auto personal_key = FixtureSyncKey(1);
+  const auto work_key = FixtureSyncKey(2);
+  JoinLoopbackHub personal("default", "personal", kPersonalSyncProfile, "one",
+                           'a', personal_key);
+  JoinLoopbackHub work("work", "work", kWorkSyncProfile, "two", 'b', work_key);
+  ASSERT_TRUE(personal.Start());
+  ASSERT_TRUE(work.Start());
+  const auto personal_pipe = MakeJoinAccess(personal, owner->GetPath(), 1);
+  const auto work_pipe = MakeJoinAccess(work, owner->GetPath(), 2);
+  auto roster = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&] {
+        return std::vector<EdgeSyncPipeAccess>{personal_pipe, work_pipe};
+      }));
+
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(welcome::IsPackagedWelcomeWindow(*contents));
+  ASSERT_EQ("default,work", content::EvalJs(contents, R"(
+    magicanWelcome.join.loadWorkspaces().then(rows =>
+      rows.filter(row => row.paired).map(row => row.workspaceId).join(','))
+  )"));
+  const auto binding = [&](std::string_view set) {
+    return content::EvalJs(contents, content::JsReplace(
+        "magicanWelcome.join.readSyncBinding($1).then(value => value.profileId)",
+        set));
+  };
+  const auto code = [&](std::string_view set, std::string_view profile,
+                        const sync::SyncKey& key) {
+    return content::EvalJs(contents, content::JsReplace(
+        "magicanWelcome.join.submitCode($1, $2, $3)",
+        set, profile, sync::SyncKeyToCode(key)));
+  };
+  ASSERT_EQ(kWorkSyncProfile, binding("work"));
+  work.DropNextNigoriReply();
+  EXPECT_EQ("sync_unavailable", content::EvalJs(contents, content::JsReplace(
+      "magicanWelcome.join.submitCode('work', $1, $2).catch(error => error.code)",
+      kWorkSyncProfile, sync::SyncKeyToCode(work_key))));
+  EXPECT_EQ("wrong", code("work", kWorkSyncProfile, personal_key));
+  ASSERT_EQ("ok", code("work", kWorkSyncProfile, work_key));
+
+  ASSERT_EQ(kPersonalSyncProfile, binding("personal"));
+  EXPECT_EQ("wrong", code("personal", kPersonalSyncProfile, work_key));
+  ASSERT_EQ("ok", code("personal", kPersonalSyncProfile, personal_key));
+  EXPECT_TRUE(personal.join_posts().empty());
+  EXPECT_TRUE(work.join_posts().empty());
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+
+  // The Work write commits first, then loses its reply. Both offer-specific
+  // code intents must have reached the durable plan before that write.
+  work.DropNextJoinReply();
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['default', 'work']).catch(error => error.code)
+  )"));
+  ASSERT_EQ(work.join_posts().size(), 1u);
+  EXPECT_TRUE(personal.join_posts().empty());
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
+  ASSERT_EQ(saved.state, welcome::PairedJournalState::kPresent);
+  const auto plan = base::JSONReader::ReadDict(saved.record, base::JSON_PARSE_RFC);
+  ASSERT_TRUE(plan);
+  const auto* modes = plan->FindDict("set_modes");
+  ASSERT_TRUE(modes);
+  EXPECT_EQ(modes->FindBool("personal"), true);
+  EXPECT_EQ(modes->FindBool("work"), true);
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeFreshWorkJoinRetriesTheSameAttempt) {
+  if (!welcome::HasWelcomeAssets()) {
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  }
+  Profile* owner = GetProfile();
+  auto* local_state = g_browser_process->local_state();
+  EXPECT_FALSE(local_state->GetDict(prefs::kMagicanWorkspaceProfiles)
+                   .contains("owner/work"));
+
+  JoinLoopbackHub hub("work", "work", kWorkSyncProfile, "only", 'b',
+                      FixtureSyncKey(2));
+  ASSERT_TRUE(hub.Start());
+  const auto access = MakeJoinAccess(hub, owner->GetPath(), 1);
+  auto roster = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&] {
+        return std::vector<EdgeSyncPipeAccess>{access};
+      }));
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_TRUE(welcome::IsPackagedWelcomeWindow(*contents));
+  ASSERT_EQ(contents->GetLastCommittedURL(), GURL(welcome::kWelcomeUrl));
+  ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('work').then(value => value.profileId)
+  )"));
+
+  hub.DropNextJoinReply();
+  const char kFinish[] = R"(
+    magicanWelcome.join.finish(['work']).catch(error => error.code)
+  )";
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  ASSERT_EQ(hub.join_posts().size(), 1u);
+  const auto target =
+      welcome::ResolvePairedBookmarkTarget(*owner, hub.offer(), access);
+  ASSERT_TRUE(target);
+  ASSERT_FALSE(target->personal);
+  EXPECT_EQ(target->sync_id, kWorkSyncProfile);
+  EXPECT_EQ(target->mapping_key, "owner/work");
+  EXPECT_TRUE(owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
+  const auto* manager = g_browser_process->profile_manager();
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  EXPECT_TRUE(welcome::VerifyPairedJoinMapping(
+      manager->user_data_dir(), target->mapping_key, target->directory));
+  const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
+  ASSERT_EQ(saved.state, welcome::PairedJournalState::kPresent);
+
+  // Force a retry to stop at receipt lookup, before any local staging or
+  // relaunch. The same live document must reach the saved plan again.
+  hub.DropNextReceiptReply();
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  EXPECT_EQ(hub.receipt_reads(), 1);
+  EXPECT_EQ(hub.join_posts().size(), 1u);
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
+            saved.record);
+  const auto reused =
+      welcome::ResolvePairedBookmarkTarget(*owner, hub.offer(), access);
+  ASSERT_TRUE(reused);
+  EXPECT_EQ(reused->directory, target->directory);
+  EXPECT_EQ(reused->pending, target->pending);
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
@@ -1121,33 +1342,11 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_EQ((*offers)[0].first.lease, personal_pipe.lease);
   EXPECT_EQ((*offers)[1].first.lease, work_pipe.lease);
 
-  base::ScopedClosureRunner restore_provider(base::BindOnce([] {
-    sync::SetSyncPipeAccessProvider({});
-    MaybeStartEdgeBrowser(*g_browser_process->profile_manager());
-  }));
-  sync::SetSyncPipeAccessProvider(base::BindLambdaForTesting(
-      [&](const std::optional<sync::SyncPipeScope>& scope)
-          -> std::optional<sync::SyncPipeAccess> {
-        // Deliberately expose a default pipe too. Scoped profiles must never
-        // reach this fallback when their saved association is unavailable.
-        const auto* access = &personal_pipe;
-        if (scope) {
-          access = scope->workspace == work_pipe.workspace ? &work_pipe
-                                                           : &personal_pipe;
-          if (scope->owner != owner.AsUTF8Unsafe() ||
-              scope->workspace != access->workspace ||
-              scope->device != access->device_id ||
-              scope->peer != access->lease->peer_node_id() ||
-              scope->server != access->lease->server_id()) {
-            return std::nullopt;
-          }
-        }
-        sync::SyncPipeAccess result;
-        result.lease = access->lease;
-        result.bearer = access->bearer;
-        result.device_id = access->device_id;
-        return result;
+  auto roster_override = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&] {
+        return std::vector<EdgeSyncPipeAccess>{personal_pipe, work_pipe};
       }));
+  MaybeStartEdgeBrowser(*g_browser_process->profile_manager());
 
   const auto settings = [&](const EdgeSyncPipeAccess& access,
                             std::string_view profile_id) {
