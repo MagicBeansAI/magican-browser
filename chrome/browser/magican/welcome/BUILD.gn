@@ -74,6 +74,18 @@ action("welcome_resources") {
   }
 }
 
+# Pure join-plan checks for already-paired multi-Workspace enrollment.
+source_set("paired_sync_join_plan") {
+  sources = [
+    "paired_sync_join_plan.cc",
+    "paired_sync_join_plan.h",
+  ]
+  deps = [
+    "//base",
+    "//chrome/browser/magican/sync:prefs",
+  ]
+}
+
 source_set("welcome") {
   sources = [
     "paired_sync_join.cc",
@@ -93,6 +105,7 @@ source_set("welcome") {
   ]
   deps = [
     ":first_drop",
+    ":paired_sync_join_plan",
     ":plan_bridge",
     ":policy",
     ":welcome_resources",
@@ -158,12 +171,14 @@ source_set("welcome") {
 source_set("unit_tests") {
   testonly = true
   sources = [
+    "paired_sync_join_plan_unittest.cc",
     "welcome_first_drop_unittest.cc",
     "welcome_plan_bridge_unittest.cc",
     "welcome_policy_unittest.cc",
   ]
   deps = [
     ":first_drop",
+    ":paired_sync_join_plan",
     ":plan_bridge",
     ":policy",
     "//base",

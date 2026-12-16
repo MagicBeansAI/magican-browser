@@ -7,9 +7,12 @@
 
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include "base/values.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
+#include "chrome/browser/magican/welcome/paired_sync_join_plan.h"
 
 class Profile;
 
@@ -59,10 +62,30 @@ bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
                           base::DictValue offered);
 
 // Blocking. The principal's workspace rows (id, display name, sign-in set)
-// for the join picker. Fails closed while the engine does not serve the
-// workspace list to a joining device.
+// for the join picker, marking every Workspace covered by a live paired pipe
+// as paired. Fails closed while the engine does not serve the workspace list
+// to a joining device.
 std::optional<base::ListValue> FetchJoinWorkspaces(
-    edge::EdgeSyncPipeAccess access);
+    std::vector<edge::EdgeSyncPipeAccess> accesses);
+
+// Blocking. Fetches the current confirmed offer for every live paired pipe
+// (confirming `confirmed_offer` on its matching pipe first), then
+// deduplicates by sign-in set.
+std::optional<std::vector<base::DictValue>> FetchPairedSyncOffers(
+    std::vector<edge::EdgeSyncPipeAccess> accesses,
+    std::optional<base::DictValue> confirmed_offer);
+
+// Blocking. Fetches each pipe's offer, deduplicates by sign-in set while
+// keeping each offer bound to its own pipe, and admits them all. Returns
+// false on any conflict or failure, so a partial enrollment never settles.
+bool FetchAndJoinPairedWorkspaces(
+    std::vector<edge::EdgeSyncPipeAccess> pipes);
+
+// Blocking. Admits each already-paired Workspace through its own live pipe.
+// Returns false if any admission fails, so a partial enrollment never settles.
+bool JoinPairedMemberships(
+    const std::vector<std::pair<edge::EdgeSyncPipeAccess, base::DictValue>>&
+        enrollments);
 
 }  // namespace magican::welcome
 

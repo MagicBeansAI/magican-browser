@@ -1,0 +1,28 @@
+// Copyright 2026 The Chromium Authors
+// Use of this source code is governed by a BSD-style license that can be
+// found in the LICENSE file.
+
+#ifndef CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_SYNC_JOIN_PLAN_H_
+#define CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_SYNC_JOIN_PLAN_H_
+
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "base/values.h"
+
+namespace magican::welcome {
+
+// Pure. Marks each row paired iff its workspaceId is in paired_workspace_ids.
+base::ListValue MarkJoinWorkspacesPaired(
+    base::ListValue rows,
+    const std::vector<std::string>& paired_workspace_ids);
+
+// Pure. Keeps one confirmed offer per sign-in set; refuses empty offers,
+// mismatched principals, or conflicting bindings/profile IDs for one set.
+std::optional<std::vector<base::DictValue>> DeduplicatePairedOffersBySignInSet(
+    std::vector<base::DictValue> offers);
+
+}  // namespace magican::welcome
+
+#endif  // CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_SYNC_JOIN_PLAN_H_

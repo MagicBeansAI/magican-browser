@@ -5,7 +5,10 @@
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
 
 #include <algorithm>
+#include <map>
+#include <ranges>
 #include <utility>
+#include <vector>
 
 #include "base/base64.h"
 #include "base/files/file_path.h"
@@ -334,16 +337,16 @@ bool JoinPairedMembership(edge::EdgeSyncPipeAccess access,
 }
 
 std::optional<base::ListValue> FetchJoinWorkspaces(
-    edge::EdgeSyncPipeAccess access) {
-  if (!HasLivePairedOrigin(access)) {
+    std::vector<edge::EdgeSyncPipeAccess> accesses) {
+  if (accesses.empty() || !HasLivePairedOrigin(accesses.front())) {
     return std::nullopt;
   }
   const auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
   auto reply = transport->Send(PairedSyncRequest(
-      access, "GET", "/api/magician/v2/browser-sync/join-workspaces"));
+      accesses.front(), "GET", "/api/magician/v2/browser-sync/join-workspaces"));
   if (!reply.has_value() || reply->status != 200 ||
-      reply->body.size() > 16 * 1024 || !access.lease->IsLive()) {
+      reply->body.size() > 16 * 1024 || !accesses.front().lease->IsLive()) {
     return std::nullopt;
   }
   auto rows = base::JSONReader::ReadList(reply->body, base::JSON_PARSE_RFC);
@@ -351,6 +354,12 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
     return std::nullopt;
   }
   base::ListValue choices;
+  std::vector<std::string> paired_ids;
+  for (const auto& access : accesses) {
+    if (HasLivePairedOrigin(access)) {
+      paired_ids.push_back(access.workspace);
+    }
+  }
   for (const auto& row : *rows) {
     const auto* workspace = row.GetIfDict();
     const auto* id =
@@ -369,7 +378,7 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
     auto choice = base::DictValue()
                       .Set("workspaceId", *id)
                       .Set("displayName", *label)
-                      .Set("paired", *id == access.workspace);
+                      .Set("paired", false);
     if (set) {
       choice.Set("signInSet", *set);
     } else {
@@ -377,7 +386,72 @@ std::optional<base::ListValue> FetchJoinWorkspaces(
     }
     choices.Append(std::move(choice));
   }
-  return choices;
+  return MarkJoinWorkspacesPaired(std::move(choices), paired_ids);
+}
+
+std::optional<std::vector<base::DictValue>> FetchPairedSyncOffers(
+    std::vector<edge::EdgeSyncPipeAccess> accesses,
+    std::optional<base::DictValue> confirmed_offer) {
+  std::vector<base::DictValue> offers;
+  for (auto& access : accesses) {
+    if (!HasLivePairedOrigin(access)) {
+      return std::nullopt;
+    }
+    const auto* confirmed_workspace =
+        confirmed_offer ? confirmed_offer->FindString("workspace_id")
+                        : nullptr;
+    const bool is_confirmed =
+        confirmed_workspace && access.workspace == *confirmed_workspace;
+    auto offer = FetchPairedSyncOffer(
+        access, is_confirmed ? confirmed_offer : std::nullopt);
+    if (!offer) {
+      return std::nullopt;
+    }
+    offers.push_back(std::move(*offer));
+  }
+  return DeduplicatePairedOffersBySignInSet(std::move(offers));
+}
+
+bool FetchAndJoinPairedWorkspaces(
+    std::vector<edge::EdgeSyncPipeAccess> pipes) {
+  std::vector<std::pair<edge::EdgeSyncPipeAccess, base::DictValue>> enrollments;
+  std::map<std::string, size_t> index_by_set;
+  for (auto& pipe : pipes) {
+    if (!HasLivePairedOrigin(pipe)) {
+      return false;
+    }
+    auto offer = FetchPairedSyncOffer(pipe, std::nullopt);
+    const auto* binding = offer ? offer->FindDict("binding") : nullptr;
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    const auto* slot = offer ? offer->FindDict("profile") : nullptr;
+    const auto* id = slot ? slot->FindString("id") : nullptr;
+    if (!offer || !set || set->empty() || !id) {
+      return false;
+    }
+    const auto [it, inserted] = index_by_set.emplace(*set, enrollments.size());
+    if (inserted) {
+      enrollments.emplace_back(std::move(pipe), std::move(*offer));
+      continue;
+    }
+    const auto& existing = enrollments[it->second].second;
+    if (*existing.FindDict("binding") != *binding ||
+        *existing.FindDict("profile")->FindString("id") != *id) {
+      return false;
+    }
+  }
+  return JoinPairedMemberships(enrollments);
+}
+
+bool JoinPairedMemberships(
+    const std::vector<std::pair<edge::EdgeSyncPipeAccess, base::DictValue>>&
+        enrollments) {
+  for (const auto& [access, offer] : enrollments) {
+    if (!access.lease || !access.lease->IsLive() ||
+        !JoinPairedMembership(access, offer)) {
+      return false;
+    }
+  }
+  return true;
 }
 
 }  // namespace magican::welcome

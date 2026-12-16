@@ -1020,6 +1020,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     join_workspaces_pending_ = false;
     join_unpaired_workspaces_.clear();
     join_roster_access_.reset();
+    join_paired_accesses_.clear();
     paired_offer_pending_ = false;
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
@@ -1895,21 +1896,22 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  "Wait for the current workspace check.");
       return;
     }
-    auto* service = edge::GetEdgeSettingsService(profile);
-    auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
-    if (!access) {
+    auto accesses = edge::GetLiveSyncPipeAccesses();
+    if (accesses.empty()) {
       ReplyError(callback_id, "sync_unavailable",
                  "Check the current pairing and try again.");
       return;
     }
+    auto access = accesses.front();
     join_unpaired_workspaces_.clear();
     join_roster_access_.reset();
+    join_paired_accesses_ = accesses;
     join_workspaces_pending_ = true;
-    auto fetch = base::BindOnce(&FetchJoinWorkspaces, *access);
+    auto fetch = base::BindOnce(&FetchJoinWorkspaces, std::move(accesses));
     auto reply =
         base::BindOnce(&WelcomeMessageHandler::FinishLoadJoinWorkspaces,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-                       callback_id.Clone(), std::move(*access));
+                       callback_id.Clone(), std::move(access));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -1939,7 +1941,17 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     auto* service = edge::GetEdgeSettingsService(*profile);
     auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
-    if (!current || !SamePairedAccess(requested, *current) || !rows) {
+    const auto live_pipes = edge::GetLiveSyncPipeAccesses();
+    const bool all_paired_live = std::ranges::all_of(
+        join_paired_accesses_, [&](const edge::EdgeSyncPipeAccess& pipe) {
+          return std::ranges::any_of(
+              live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {
+                return SamePairedAccess(pipe, live);
+              });
+        });
+    if (!current || !SamePairedAccess(requested, *current) ||
+        join_paired_accesses_.empty() || !all_paired_live || !rows) {
+      join_paired_accesses_.clear();
       ReplyError(callback_id, "workspaces_unavailable",
                  "Your workspaces could not be loaded.");
       return;
@@ -2230,22 +2242,122 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     const auto* workspace = paired_offer_->FindString("workspace_id");
-    // Today Edge exposes only its selected live scoped pipe. A mixed or
-    // stale selection must never settle a subset with that pipe's authority.
-    const bool chosen = workspace &&
-                        *workspace == paired_offer_access_->workspace &&
-                        workspace_ids.size() == 1 &&
-                        workspace_ids.front().GetString() == *workspace;
-    if (!chosen) {
-      ReplyError(callback_id, "wrong_workspaces",
-                 "Choose the workspace for this Mac and try again.");
+    if (workspace && *workspace == paired_offer_access_->workspace &&
+        workspace_ids.size() == 1 &&
+        workspace_ids.front().GetString() == *workspace) {
+      if (!frame.ConsumeTransientUserActivation()) {
+        ReplyError(callback_id, "interaction_required",
+                   "Select Join in Welcome.");
+        return;
+      }
+      FinishPrimaryJoinSet(frame.GetWeakDocumentPtr(),
+                           callback_id.Clone());
       return;
+    }
+
+    // Already-paired multi-Workspace enrollment: every selected Workspace
+    // must be covered by a live paired pipe (or be the primary set being
+    // created), and the extra paired sets enroll through their own pipes
+    // before the primary set settles.
+    if (!workspace || workspace_ids.empty() || workspace_ids.size() > 64 ||
+        join_paired_accesses_.empty()) {
+      ReplyError(callback_id, "wrong_workspaces",
+                 "Choose the workspaces for this Mac and try again.");
+      return;
+    }
+    std::vector<std::string> selected_ids;
+    for (const auto& value : workspace_ids) {
+      const auto* id = value.GetIfString();
+      if (!id || id->empty() ||
+          std::ranges::find(selected_ids, *id) != selected_ids.end() ||
+          (id != *workspace &&
+           std::ranges::none_of(
+               join_paired_accesses_, [&](const edge::EdgeSyncPipeAccess& pipe) {
+                 return pipe.workspace == *id;
+               }))) {
+        ReplyError(callback_id, "wrong_workspaces",
+                   "Choose the workspaces for this Mac and try again.");
+        return;
+      }
+      selected_ids.push_back(*id);
+    }
+    const auto live_pipes = edge::GetLiveSyncPipeAccesses();
+    std::vector<edge::EdgeSyncPipeAccess> extra_pipes;
+    for (const auto& pipe : join_paired_accesses_) {
+      if (std::ranges::none_of(
+              live_pipes, [&](const edge::EdgeSyncPipeAccess& live) {
+                return SamePairedAccess(pipe, live);
+              })) {
+        ReplyError(callback_id, "sync_unavailable",
+                   "Check the current pairing and try again.");
+        return;
+      }
+      if (std::ranges::find(selected_ids, pipe.workspace) !=
+              selected_ids.end() &&
+          pipe.workspace != *workspace) {
+        extra_pipes.push_back(pipe);
+      }
     }
     if (!frame.ConsumeTransientUserActivation()) {
       ReplyError(callback_id, "interaction_required",
                  "Select Join in Welcome.");
       return;
     }
+    if (extra_pipes.empty()) {
+      FinishPrimaryJoinSet(frame.GetWeakDocumentPtr(), callback_id.Clone());
+      return;
+    }
+
+    paired_offer_pending_ = true;
+    auto enroll = base::BindOnce(&FetchAndJoinPairedWorkspaces,
+                                 std::move(extra_pipes));
+    auto reply = base::BindOnce(&WelcomeMessageHandler::FinishMultiPipeJoin,
+                                weak_factory_.GetWeakPtr(),
+                                frame.GetWeakDocumentPtr(),
+                                callback_id.Clone());
+    if (!base::ThreadPool::PostTaskAndReplyWithResult(
+            FROM_HERE,
+            {base::MayBlock(), base::WithBaseSyncPrimitives(),
+             base::TaskPriority::USER_VISIBLE},
+            std::move(enroll), std::move(reply))) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_unavailable",
+                 "The join could not be confirmed on the engine.");
+    }
+  }
+
+  void FinishMultiPipeJoin(content::WeakDocumentPtr document,
+                           base::Value callback_id,
+                           bool joined) {
+    paired_offer_pending_ = false;
+    auto* contents = web_ui()->GetWebContents();
+    if (!joined || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                                         contents)) {
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                               contents)) {
+        ReplyError(callback_id, "sync_unavailable",
+                   "The join could not be confirmed on the engine.");
+      }
+      return;
+    }
+    auto* owner = Profile::FromBrowserContext(contents->GetBrowserContext());
+    if (!IsCurrentPairedOffer(*owner, paired_offer_id_)) {
+      ReplyError(callback_id, "sync_unavailable",
+                 "The join could not be confirmed on the engine.");
+      return;
+    }
+    FinishPrimaryJoinSet(document, std::move(callback_id));
+  }
+
+  void FinishPrimaryJoinSet(content::WeakDocumentPtr document,
+                            base::Value callback_id) {
+    auto* contents = web_ui()->GetWebContents();
+    if (!IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
+                              contents)) {
+      return;
+    }
+    auto& profile =
+        *Profile::FromBrowserContext(contents->GetBrowserContext());
     auto scoped = ResolvePairedBookmarkTarget(profile, *paired_offer_,
                                               *paired_offer_access_);
     const auto join_key = JoinVerifiedKeyForOffer(*paired_offer_);
@@ -2254,8 +2366,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       // set from the offer (designs/profile.html §7) and continue the join
       // on the fresh profile.
       if (FreshJoinSetCreatable(profile, *paired_offer_)) {
-        CreateFreshJoinSet(frame.GetWeakDocumentPtr(), callback_id.Clone(),
-                           join_key, *paired_offer_);
+        CreateFreshJoinSet(document, callback_id.Clone(), join_key,
+                           *paired_offer_);
         return;
       }
       ReplyError(
@@ -2263,8 +2375,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           "Open this workspace on this Mac, then check the sync offer again.");
       return;
     }
-    ContinueJoinEnrollment(frame.GetWeakDocumentPtr(), callback_id.Clone(),
-                           std::move(*scoped), join_key);
+    ContinueJoinEnrollment(document, callback_id.Clone(), std::move(*scoped),
+                           join_key);
   }
 
   // Shared tail of finish: a verified key installs and settles directly;
@@ -3744,6 +3856,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool join_workspaces_pending_ = false;
   std::vector<std::string> join_unpaired_workspaces_;
   std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
+  std::vector<edge::EdgeSyncPipeAccess> join_paired_accesses_;
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;

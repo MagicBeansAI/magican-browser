@@ -358,6 +358,14 @@ std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess() {
   return BrowserState().SyncPipeAccess();
 }
 
+std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses() {
+  std::vector<EdgeSyncPipeAccess> accesses;
+  if (auto access = BrowserState().SyncPipeAccess()) {
+    accesses.push_back(std::move(*access));
+  }
+  return accesses;
+}
+
 base::DictValue GetPublicEdgeStatus(Profile& profile) {
   auto* service = GetEdgeSettingsService(profile);
   if (service) {
