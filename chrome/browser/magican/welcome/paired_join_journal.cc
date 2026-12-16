@@ -185,6 +185,30 @@ bool VerifyAllPairedJoinPrefs(
   return true;
 }
 
+bool VerifyCompletedPairedJoinPrefs(const base::FilePath& profile,
+                                    std::string_view sync_id,
+                                    const base::DictValue& expected_pending,
+                                    std::string_view attempt_id) {
+  base::ScopedBlockingCall blocking(FROM_HERE, base::BlockingType::MAY_BLOCK);
+  const auto prefs = ReadSyncedJson(profile, chrome::kPreferencesFilename);
+  const auto* completed = prefs ? prefs->FindDictByDottedPath(
+      sync::kCompletedPairedBookmarkJoinPref) : nullptr;
+  const auto* pending = prefs ? prefs->FindDictByDottedPath(
+      sync::kPairedBookmarkJoinPref) : nullptr;
+  const auto* scope = prefs ? prefs->FindDictByDottedPath(
+      sync::kSyncPipeScopePref) : nullptr;
+  const auto* saved_pending = completed ? completed->FindDict("pending") : nullptr;
+  const auto* saved_attempt = completed ? completed->FindString("attempt") : nullptr;
+  const auto* id = prefs ? prefs->FindStringByDottedPath(sync::kSyncProfileIdPref) : nullptr;
+  const auto* route = prefs ? prefs->FindStringByDottedPath(sync::kSyncRoutePref) : nullptr;
+  return completed && saved_pending && *saved_pending == expected_pending &&
+         saved_attempt && *saved_attempt == attempt_id && !attempt_id.empty() &&
+         (!pending || pending->empty()) && scope && *scope == expected_pending &&
+         id && *id == sync_id && route && *route == sync::kRoutePipe &&
+         prefs->FindBoolByDottedPath(syncer::prefs::kEnableLocalSyncBackend) == true &&
+         prefs->FindBoolByDottedPath(sync::kSyncBookmarksPref).value_or(true);
+}
+
 bool VerifyPairedJoinMapping(const base::FilePath& user_data,
                              std::string_view key,
                              std::string_view directory) {

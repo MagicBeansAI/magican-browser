@@ -32,6 +32,10 @@ bool CreatePairedJoinJournal(const base::FilePath& profile,
 bool VerifyPairedJoinPrefs(const base::FilePath& profile,
                            std::string_view sync_id,
                            const base::DictValue& expected_pending);
+bool VerifyCompletedPairedJoinPrefs(const base::FilePath& profile,
+                                    std::string_view sync_id,
+                                    const base::DictValue& expected_pending,
+                                    std::string_view attempt_id);
 struct PairedJoinPrefExpectation {
   base::FilePath profile;
   std::string sync_id;
