@@ -5270,8 +5270,10 @@ std::optional<base::DictValue> ReadPairedApprovalRows(
     const auto* device = row ? row->FindString("device_label") : nullptr;
     const auto* workspace = row ? row->FindString("workspace_label") : nullptr;
     const auto* state = row ? row->FindString("state") : nullptr;
-    if (!id || !base::Uuid::ParseLowercase(*id).is_valid() ||
+    const auto chat_write = row ? row->FindBool("chat_write") : std::nullopt;
+    if (!row || !id || !base::Uuid::ParseLowercase(*id).is_valid() ||
         indexed.contains(*id) || !code ||
+        (row->contains("chat_write") && !chat_write.has_value()) ||
         *code != base::ToUpperASCII(std::string_view(*id).substr(0, 8)) ||
         !device || device->size() > 256 || !workspace ||
         workspace->size() > 1024 || !state ||
@@ -5284,6 +5286,7 @@ std::optional<base::DictValue> ReadPairedApprovalRows(
                          .Set("comparisonCode", *code)
                          .Set("deviceLabel", *device)
                          .Set("workspaceLabel", *workspace)
+                         .Set("chatWrite", chat_write.value_or(false))
                          .Set("state", *state));
   }
   return indexed;
@@ -5325,9 +5328,11 @@ std::optional<base::DictValue> FetchPairedApproval(
   const auto* returned_id = parsed->FindString("request_id");
   const auto* code = parsed->FindString("comparison_code");
   const auto* state = parsed->FindString("state");
-  const auto expected = decision == "approve" ? "approved"
-                        : decision == "deny"  ? "denied"
-                                              : "revoked";
+  const bool approval =
+      decision == "approve" || decision == "approve_chat_write";
+  const auto expected = approval             ? "approved"
+                        : decision == "deny" ? "denied"
+                                             : "revoked";
   if (!returned_id || *returned_id != id || !code ||
       *code != base::ToUpperASCII(id.substr(0, 8)) || !state ||
       *state != expected) {
@@ -5365,7 +5370,11 @@ void RunPairedOwnerApproval(content::RenderFrameHost& frame,
     const auto* state = row ? row->FindString("state") : nullptr;
     const auto* expected = row ? row->FindString("comparisonCode") : nullptr;
     const bool pending = state && *state == "pending";
-    const bool approval = action && *action == "approve";
+    const bool requested_chat_write =
+        row && row->FindBool("chatWrite").value_or(false);
+    const bool approval =
+        action &&
+        *action == (requested_chat_write ? "approve_chat_write" : "approve");
     const bool permitted =
         action && expected &&
         ((approval && pending && typed && *typed == *expected) ||
