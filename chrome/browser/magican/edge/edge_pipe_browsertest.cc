@@ -34,6 +34,7 @@
 #include "base/test/run_until.h"
 #include "base/test/scoped_path_override.h"
 #include "base/test/scoped_run_loop_timeout.h"
+#include "base/test/test_future.h"
 #include "base/threading/thread_restrictions.h"
 #include "base/time/time.h"
 #include "base/uuid.h"
@@ -45,6 +46,7 @@
 #include "chrome/browser/magican/edge/edge_service.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
 #include "chrome/browser/magican/sync/magican_sync_routes.h"
+#include "chrome/browser/magican/sync/magican_sync_service.h"
 #include "chrome/browser/magican/welcome/paired_join_journal.h"
 #include "chrome/browser/magican/welcome/paired_sync_join.h"
 #include "chrome/browser/magican/welcome/welcome_constants.h"
@@ -496,6 +498,12 @@ class JoinLoopbackHub {
     drop_receipt_reply_ = true;
   }
 
+  void OnReceiptRead(int read_number, base::OnceClosure callback) {
+    base::AutoLock lock(lock_);
+    receipt_callback_read_ = read_number;
+    receipt_callback_ = std::move(callback);
+  }
+
   // Model the hub's durable receipt after the browser PRE_ process exits.
   void RestoreCommittedReceipt(std::string_view id) {
     base::AutoLock lock(lock_);
@@ -553,6 +561,9 @@ class JoinLoopbackHub {
     if (request.method == METHOD_GET &&
         path == profile_prefix_ + "/join-receipt") {
       ++receipt_reads_;
+      if (receipt_reads_ == receipt_callback_read_ && receipt_callback_) {
+        std::move(receipt_callback_).Run();
+      }
       std::string requested_stamp;
       std::string id;
       if (!net::GetValueForKeyInQuery(request.GetURL(), "pipe_stamp",
@@ -633,6 +644,8 @@ class JoinLoopbackHub {
   bool drop_receipt_reply_ GUARDED_BY(lock_) = false;
   int nigori_reads_ GUARDED_BY(lock_) = 0;
   int receipt_reads_ GUARDED_BY(lock_) = 0;
+  int receipt_callback_read_ GUARDED_BY(lock_) = 0;
+  base::OnceClosure receipt_callback_ GUARDED_BY(lock_);
   const std::string nigori_payload_;
   net::EmbeddedTestServer server_;
 };
@@ -1157,7 +1170,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   JoinLoopbackHub hub("work", "work", kWorkSyncProfile, "only", 'b',
                       FixtureSyncKey(2));
   ASSERT_TRUE(hub.Start());
-  const auto access = MakeJoinAccess(hub, owner->GetPath(), 1);
+  auto access = MakeJoinAccess(hub, owner->GetPath(), 1);
   auto roster =
       OverrideLiveSyncPipeAccessesForTesting(base::BindLambdaForTesting(
           [&] { return std::vector<EdgeSyncPipeAccess>{access}; }));
@@ -1183,7 +1196,7 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_EQ(target->mapping_key, "owner/work");
   EXPECT_TRUE(
       owner->GetPrefs()->GetDict(sync::kPairedBookmarkJoinPref).empty());
-  const auto* manager = g_browser_process->profile_manager();
+  auto* manager = g_browser_process->profile_manager();
   base::ScopedAllowBlockingForTesting allow_blocking;
   EXPECT_TRUE(welcome::VerifyPairedJoinMapping(
       manager->user_data_dir(), target->mapping_key, target->directory));
@@ -1203,6 +1216,52 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   ASSERT_TRUE(reused);
   EXPECT_EQ(reused->directory, target->directory);
   EXPECT_EQ(reused->pending, target->pending);
+
+  // Start the ordinary sync route from the staged profile settings that
+  // would be loaded after relaunch. Then let the real Welcome plan verify
+  // the exact receipt again and remove the journal.
+  const auto work_path = manager->user_data_dir().Append(
+      base::FilePath::FromUTF8Unsafe(reused->directory));
+  base::test::TestFuture<Profile*> loaded;
+  manager->LoadProfileByPath(work_path, /*incognito=*/false,
+                             loaded.GetCallback());
+  auto* work_profile = loaded.Get();
+  ASSERT_TRUE(work_profile);
+  auto* work_prefs = work_profile->GetPrefs();
+  work_prefs->SetDict(sync::kPairedBookmarkJoinPref, reused->pending.Clone());
+  work_prefs->SetDict(sync::kSyncPipeScopePref, reused->pending.Clone());
+  work_prefs->SetString(sync::kSyncProfileIdPref, reused->sync_id);
+  work_prefs->SetString(sync::kSyncRoutePref, sync::kRoutePipe);
+  work_prefs->SetBoolean("sync.enable_local_sync_backend", true);
+  MaybeStartEdgeBrowser(*manager);
+  ASSERT_TRUE(sync::CreateTransportFactory(*work_profile, "PR44 test"));
+
+  // The second read belongs to recovery and the third is the final
+  // pre-clear verification. Retire the lease on the server thread while
+  // that final response is in flight. The fixture's retirement bit is atomic.
+  hub.OnReceiptRead(3, base::BindOnce(&EdgePipeBrowserTest::RetireFixtureLease,
+                                      base::Unretained(this), access));
+  ASSERT_EQ("sync_outcome_unknown", content::EvalJs(contents, kFinish));
+  EXPECT_EQ(hub.receipt_reads(), 3);
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).record,
+            saved.record);
+  EXPECT_EQ(work_prefs->GetDict(sync::kPairedBookmarkJoinPref),
+            reused->pending);
+
+  access = MakeJoinAccess(hub, owner->GetPath(), /*generation=*/2);
+  sync::RoutesFor(*work_profile)->Refresh();
+  ASSERT_EQ(kWorkSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('work').then(value => value.profileId)
+  )"));
+  EXPECT_EQ("applied", content::EvalJs(contents, kFinish));
+  EXPECT_EQ(hub.join_posts().size(), 1u);
+  EXPECT_EQ(hub.receipt_reads(), 5);
+  EXPECT_EQ(hub.nigori_reads(), 0);
+  EXPECT_EQ(welcome::ReadPairedJoinJournal(owner->GetPath()).state,
+            welcome::PairedJournalState::kAbsent);
+  EXPECT_FALSE(owner->GetPrefs()->GetBoolean(sync::kResumePairedJoinPlanPref));
+  EXPECT_TRUE(
+      work_prefs->GetDict(sync::kCompletedPairedBookmarkJoinPref).empty());
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
