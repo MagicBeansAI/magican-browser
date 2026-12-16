@@ -10,6 +10,7 @@
 #include "base/auto_reset.h"
 #include "base/containers/flat_set.h"
 #include "base/functional/bind.h"
+#include "base/memory/weak_ptr.h"
 #include "base/task/sequenced_task_runner.h"
 #include "base/trace_event/trace_event.h"
 #include "content/browser/bad_message.h"
@@ -106,7 +107,7 @@ std::atomic<int> g_root_session_count{0};
 // The backend is called synchronously. Stack ownership also covers
 // reentrant dispatch and a response that destroys the session.
 struct PointerReleaseDispatch {
-  const DevToolsSession* session;
+  base::WeakPtr<DevToolsSession> session;
   base::UnguessableToken token;
   base::UnguessableToken tape_witness;
 };
@@ -463,7 +464,7 @@ void DevToolsSession::HandleCommandInternal(crdtp::Dispatchable dispatchable,
       perfetto::Flow::ProcessScoped(dispatchable.CallId()), "method",
       std::string(dispatchable.Method().begin(), dispatchable.Method().end()),
       "call_id", dispatchable.CallId());
-  PointerReleaseDispatch pointer_release{this, {}, {}};
+  PointerReleaseDispatch pointer_release{weak_factory_.GetWeakPtr(), {}, {}};
   if (!root_session_ && dispatchable.HasCallId()) {
     if (crdtp::SpanEquals(crdtp::SpanFrom("Input.dispatchMouseEvent"),
                           dispatchable.Method())) {
@@ -487,7 +488,7 @@ void DevToolsSession::HandleCommandInternal(crdtp::Dispatchable dispatchable,
 
 base::UnguessableToken DevToolsSession::TakePointerReleaseWitnessToken() {
   if (!g_pointer_release_dispatch ||
-      g_pointer_release_dispatch->session != this) {
+      g_pointer_release_dispatch->session.get() != this) {
     return {};
   }
   return std::exchange(g_pointer_release_dispatch->token, {});
@@ -495,7 +496,7 @@ base::UnguessableToken DevToolsSession::TakePointerReleaseWitnessToken() {
 
 base::UnguessableToken DevToolsSession::TakeTapeInputWitnessToken() {
   if (!g_pointer_release_dispatch ||
-      g_pointer_release_dispatch->session != this) {
+      g_pointer_release_dispatch->session.get() != this) {
     return {};
   }
   return std::exchange(g_pointer_release_dispatch->tape_witness, {});
