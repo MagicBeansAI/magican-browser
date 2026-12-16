@@ -16,7 +16,6 @@
 #include <utility>
 #include <vector>
 
-#include "base/synchronization/atomic_flag.h"
 #include "base/files/file_path.h"
 #include "base/functional/bind.h"
 #include "base/functional/callback_helpers.h"
@@ -1024,10 +1023,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     join_roster_access_.reset();
     join_paired_accesses_.clear();
     if (multi_pipe_retirement_) {
-      multi_pipe_retirement_->data.Set();
+      multi_pipe_retirement_->Retire();
     }
     multi_pipe_retirement_ =
-        base::MakeRefCounted<base::RefCountedData<base::AtomicFlag>>();
+        base::MakeRefCounted<PairedJoinAttempt>();
     paired_offer_pending_ = false;
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
@@ -2394,19 +2393,19 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
     }
     multi_pipe_retirement_ =
-        base::MakeRefCounted<base::RefCountedData<base::AtomicFlag>>();
+        base::MakeRefCounted<PairedJoinAttempt>();
     auto enroll = base::BindOnce(
         [](std::vector<PairedWorkspaceEnrollment> entries,
-           scoped_refptr<base::RefCountedData<base::AtomicFlag>> retirement) {
-          const bool joined =
+           scoped_refptr<PairedJoinAttempt> retirement) {
+          const auto outcome =
               JoinPairedMemberships(entries, std::move(retirement));
-          return std::make_pair(std::move(entries), joined);
+          return std::make_pair(std::move(entries), outcome);
         },
         std::move(*offers), multi_pipe_retirement_);
     auto reply = base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self,
            content::WeakDocumentPtr document, base::Value callback_id,
-           std::pair<std::vector<PairedWorkspaceEnrollment>, bool> result) {
+           std::pair<std::vector<PairedWorkspaceEnrollment>, PairedJoinOutcome> result) {
           if (self) {
             self->FinishMultiPipeJoin(document, std::move(callback_id),
                                       std::move(result.first), result.second);
@@ -2428,12 +2427,21 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       content::WeakDocumentPtr document,
       base::Value callback_id,
       std::vector<PairedWorkspaceEnrollment> enrolled,
-      bool joined) {
+      PairedJoinOutcome outcome) {
     auto* contents = web_ui()->GetWebContents();
     auto* owner = contents
                       ? Profile::FromBrowserContext(contents->GetBrowserContext())
                       : nullptr;
-    if (!joined ||
+    if (outcome == PairedJoinOutcome::kMayHaveWritten) {
+      // The remote membership may already exist. Keep this attempt pending;
+      // clearing it would allow an unsafe blind retry.
+      if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents)) {
+        ReplyError(callback_id, "sync_outcome_unknown",
+                   "The join could not be confirmed. Check the paired Mac before trying again.");
+      }
+      return;
+    }
+    if (outcome != PairedJoinOutcome::kJoined ||
         !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                               contents) ||
         !owner || !IsCurrentPairedOffer(*owner, paired_offer_id_)) {
@@ -2518,7 +2526,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         next >= enrolled.size() || !paired_offer_access_ ||
         target->GetPath().BaseName().AsUTF8Unsafe() != scoped.directory ||
         !IsCurrentPairedOffer(*owner, paired_offer_id_) ||
-        (multi_pipe_retirement_ && multi_pipe_retirement_->data.IsSet())) {
+        (multi_pipe_retirement_ && multi_pipe_retirement_->retired())) {
       paired_offer_pending_ = false;
       return;
     }
@@ -4079,9 +4087,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   std::vector<std::string> join_unpaired_workspaces_;
   std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
   std::vector<edge::EdgeSyncPipeAccess> join_paired_accesses_;
-  scoped_refptr<base::RefCountedData<base::AtomicFlag>>
+  scoped_refptr<PairedJoinAttempt>
       multi_pipe_retirement_ =
-          base::MakeRefCounted<base::RefCountedData<base::AtomicFlag>>();
+          base::MakeRefCounted<PairedJoinAttempt>();
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
@@ -4122,7 +4130,7 @@ WelcomeMessageHandler::~WelcomeMessageHandler() {
   CancelPairedBookmarkAttempt();
   permission_document_->data.store(false);
   if (multi_pipe_retirement_) {
-    multi_pipe_retirement_->data.Set();
+    multi_pipe_retirement_->Retire();
   }
 }
 

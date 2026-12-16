@@ -5,12 +5,12 @@
 #ifndef CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_SYNC_JOIN_H_
 #define CHROME_BROWSER_MAGICAN_WELCOME_PAIRED_SYNC_JOIN_H_
 
+#include <atomic>
 #include <optional>
 #include <string>
 #include <utility>
 #include <vector>
 
-#include "base/synchronization/atomic_flag.h"
 #include "base/memory/ref_counted.h"
 #include "base/values.h"
 #include "chrome/browser/magican/sync/magican_sync_key.h"
@@ -80,12 +80,37 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
     std::vector<edge::EdgeSyncPipeAccess> accesses,
     std::optional<base::DictValue> confirmed_offer);
 
-// Blocking. Admits each already-paired Workspace through its own live pipe
-// while `retirement` is clear. Returns false if retired or any admission
-// fails, so a partial enrollment never settles.
-bool JoinPairedMemberships(
+// The initiating document retires this exact attempt. Admission and
+// retirement are atomic: after admission, cancellation cannot claim unsent.
+class PairedJoinAttempt : public base::RefCountedThreadSafe<PairedJoinAttempt> {
+ public:
+  bool TryAdmit() {
+    unsigned current = state_.load();
+    do {
+      if (current & kRetired)
+        return false;
+    } while (!state_.compare_exchange_weak(current, current | kAdmitted));
+    return true;
+  }
+  void Retire() { state_.fetch_or(kRetired); }
+  bool retired() const { return (state_.load() & kRetired) != 0; }
+  bool may_have_written() const { return (state_.load() & kAdmitted) != 0; }
+
+ private:
+  friend class base::RefCountedThreadSafe<PairedJoinAttempt>;
+  ~PairedJoinAttempt() = default;
+  static constexpr unsigned kRetired = 1;
+  static constexpr unsigned kAdmitted = 2;
+  std::atomic<unsigned> state_{0};
+};
+
+enum class PairedJoinOutcome { kNotSent, kMayHaveWritten, kJoined };
+
+// A partial enrollment is never reported as unsent, even when a subsequent
+// pipe was retired before its send boundary.
+PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
-    scoped_refptr<base::RefCountedData<base::AtomicFlag>> retirement);
+    scoped_refptr<PairedJoinAttempt> attempt);
 
 }  // namespace magican::welcome
 

@@ -12,6 +12,7 @@
 
 #include "base/base64.h"
 #include "base/files/file_path.h"
+#include "base/functional/bind.h"
 #include "base/json/json_reader.h"
 #include "base/json/json_writer.h"
 #include "base/time/time.h"
@@ -211,7 +212,8 @@ namespace {
 // This operation authorizes membership for the exact confirmed slot. It does
 // not touch local sync settings or send the passphrase to the engine.
 bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
-                         const base::DictValue& offered) {
+                         const base::DictValue& offered,
+                         scoped_refptr<PairedJoinAttempt> attempt = nullptr) {
   const auto* profile = offered.FindDict("profile");
   const auto* id = profile ? profile->FindString("id") : nullptr;
   const auto* binding = offered.FindDict("binding");
@@ -231,14 +233,23 @@ bool AdmitPairedSyncJoin(const edge::EdgeSyncPipeAccess& access,
   request.body = std::move(*body);
   const auto transport =
       credential::CreateDirectLoopbackUrlSessionTransport(base::Seconds(8));
-  const auto reply = transport->Send(request);
-  if (!reply.has_value() || reply->status != 200 ||
-      reply->body.size() > kMaxPairedSyncOfferBytes ||
+  std::optional<credential::InboundHttp> response;
+  if (attempt) {
+    auto guarded = transport->SendWithAdmission(
+        request, base::BindRepeating(&PairedJoinAttempt::TryAdmit, attempt));
+    response = std::move(guarded.response);
+  } else {
+    auto reply = transport->Send(request);
+    if (reply.has_value())
+      response = std::move(*reply);
+  }
+  if (!response || response->status != 200 ||
+      response->body.size() > kMaxPairedSyncOfferBytes ||
       !HasLivePairedOrigin(access)) {
     return false;
   }
   const auto joined =
-      base::JSONReader::ReadDict(reply->body, base::JSON_PARSE_RFC);
+      base::JSONReader::ReadDict(response->body, base::JSON_PARSE_RFC);
   const auto* joined_id = joined ? joined->FindString("id") : nullptr;
   const auto* joined_binding =
       joined ? joined->FindDict("sign_in_binding") : nullptr;
@@ -432,20 +443,22 @@ std::optional<std::vector<PairedWorkspaceEnrollment>> FetchPairedSyncOffers(
   return result;
 }
 
-bool JoinPairedMemberships(
+PairedJoinOutcome JoinPairedMemberships(
     const std::vector<PairedWorkspaceEnrollment>& enrollments,
-    scoped_refptr<base::RefCountedData<base::AtomicFlag>> retirement) {
-  if (!retirement || retirement->data.IsSet()) {
-    return false;
-  }
+    scoped_refptr<PairedJoinAttempt> attempt) {
+  if (!attempt)
+    return PairedJoinOutcome::kNotSent;
   for (const auto& [access, offer] : enrollments) {
-    if (retirement->data.IsSet() || !access.lease ||
-        !access.lease->IsLive() ||
-        !JoinPairedMembership(access, offer)) {
-      return false;
+    if (attempt->retired() || !access.lease || !access.lease->IsLive() ||
+        !AdmitPairedSyncJoin(access, offer, attempt)) {
+      return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
+                                         : PairedJoinOutcome::kNotSent;
     }
   }
-  return !retirement->data.IsSet();
+  if (attempt->retired())
+    return attempt->may_have_written() ? PairedJoinOutcome::kMayHaveWritten
+                                       : PairedJoinOutcome::kNotSent;
+  return PairedJoinOutcome::kJoined;
 }
 
 }  // namespace magican::welcome

@@ -34,6 +34,14 @@ class SessionSource {
       std::string_view account) = 0;
 };
 
+// Whether a guarded request crossed its transport admission boundary. A
+// missing response after admission is uncertain: the peer may have written.
+enum class GuardedSendState { kNotSent, kMayHaveWritten };
+struct GuardedSendResult {
+  GuardedSendState state = GuardedSendState::kNotSent;
+  std::optional<InboundHttp> response;
+};
+
 // Performs one HTTP request. Does not follow redirects. Does not log the
 // request or the response.
 class FetchTransport {
@@ -41,6 +49,12 @@ class FetchTransport {
   virtual ~FetchTransport() = default;
   virtual base::expected<InboundHttp, std::string> Send(
       const OutboundHttp& request) = 0;
+  // The callback is invoked at the transport's send boundary. Implementations
+  // that cannot enforce it must decline the request without sending.
+  virtual GuardedSendResult SendWithAdmission(
+      const OutboundHttp& request, base::RepeatingCallback<bool()> admit) {
+    return {};
+  }
 };
 
 // Streaming counterpart for callers that need to consume a response while it
