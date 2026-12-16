@@ -3634,9 +3634,13 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     staged.emplace_back(target->GetPath(), PairedBookmarkTarget{
         scoped.sync_id, scoped.mapping_key, scoped.directory, scoped.personal,
         scoped.pending.Clone()});
+    const bool has_verified_set = std::ranges::any_of(
+        pending_join_modes_, [](const auto& entry) {
+          return entry.second.is_bool() && entry.second.GetBool();
+        });
     const bool plan_restart =
         PairedJoinNeedsRestart(multi_pipe_requires_restart_, restart);
-    if (!plan_restart && !had_key) {
+    if (!plan_restart && !has_verified_set) {
       // Do not clear the only recovery record and then discover that one of
       // the staged local sets is still using a different or inactive route.
       // Every local target must have its own exact active scope and live
@@ -3705,7 +3709,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           return require_resume || hold_for_bookmarks ||
                  ClearPairedJoinJournal(owner_path, journal);
         }, owner->GetPath(), manager->user_data_dir(), multi_pipe_journal_,
-        multi_pipe_requires_restart_ || restart, had_key, std::move(staged),
+        multi_pipe_requires_restart_ || restart, has_verified_set, std::move(staged),
         multi_pipe_receipt_accesses_, pending_join_selection_.Clone(),
         paired_offer_->Clone(), multi_pipe_retirement_);
     auto [done, refused] = base::SplitOnceCallback(base::BindOnce(
@@ -3731,22 +3735,42 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for local confirmation.");
       return;
     }
-    if (!restart && !had_key) {
+    const bool has_verified_set = std::ranges::any_of(
+        pending_join_modes_, [](const auto& entry) {
+          return entry.second.is_bool() && entry.second.GetBool();
+        });
+    if (!restart && !has_verified_set) {
       multi_pipe_journal_.clear();
       auto* owner = Profile::FromBrowserContext(web_ui()->GetWebContents()->GetBrowserContext());
       owner->GetPrefs()->ClearPref(sync::kResumePairedJoinPlanPref);
       owner->GetPrefs()->CommitPendingWrite();
     }
-    paired_offer_pending_ = had_key && !restart;
-    if (had_key) {
-      FinishJoinFinishKey(std::move(callback_id), document, std::move(target),
-                          std::move(scoped.pending), scoped.sync_id, restart, true);
-      return;
-    }
+    paired_offer_pending_ = has_verified_set && !restart;
     if (restart) {
       ResolveJavascriptCallback(callback_id,
           base::DictValue().Set("ok", true).Set("value", "restart_required"));
       chrome::AttemptRestart();
+      return;
+    }
+    if (has_verified_set) {
+      multi_pipe_settlements_.clear();
+      for (const auto& [path, value] : multi_pipe_staged_) {
+        const auto* binding = value.pending.FindDict("binding");
+        const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+        if (set && pending_join_modes_.FindBool(*set).value_or(false)) {
+          multi_pipe_settlements_.emplace_back(path, PairedBookmarkTarget{
+              value.sync_id, value.mapping_key, value.directory, value.personal,
+              value.pending.Clone()});
+        }
+      }
+      const auto* binding = scoped.pending.FindDict("binding");
+      const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+      if (set && pending_join_modes_.FindBool(*set).value_or(false)) {
+        multi_pipe_settlements_.emplace_back(target->GetPath(),
+                                             std::move(scoped));
+      }
+      multi_pipe_settlement_index_ = 0;
+      StartNextPlanSettlement(document, std::move(callback_id));
       return;
     }
     const auto active = sync::ActiveSyncSettings(*target);
@@ -3758,6 +3782,29 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     ReplyError(callback_id, "sync_unavailable", "The join could not be verified.");
+  }
+
+  void StartNextPlanSettlement(content::WeakDocumentPtr document,
+                               base::Value callback_id) {
+    auto* manager = g_browser_process ? g_browser_process->profile_manager() : nullptr;
+    if (!manager || multi_pipe_settlement_index_ >= multi_pipe_settlements_.size()) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The sign-in sets are waiting for bookmark confirmation.");
+      return;
+    }
+    auto& [path, scoped] = multi_pipe_settlements_[multi_pipe_settlement_index_];
+    auto* target = manager->GetProfileByPath(path);
+    if (!target || !PairedBookmarkScopeCurrent(document, paired_offer_id_,
+                                                *target, scoped.pending)) {
+      paired_offer_pending_ = false;
+      ReplyError(callback_id, "sync_outcome_unknown",
+                 "The sign-in set route changed before bookmark confirmation.");
+      return;
+    }
+    FinishJoinFinishKey(std::move(callback_id), document, target->GetWeakPtr(),
+                        scoped.pending.Clone(), scoped.sync_id,
+                        /*restart=*/false, /*installed=*/true);
   }
 
   void InstallJoinFinishKey(base::Value callback_id,
@@ -4005,6 +4052,12 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       paired_offer_pending_ = false;
       if (IsPairedSyncDocument(document.AsRenderFrameHostIfValid(), contents))
         ReplyError(callback_id, "sync_outcome_unknown", "The join is waiting for confirmation.");
+      return;
+    }
+    if (!multi_pipe_settlements_.empty() &&
+        ++multi_pipe_settlement_index_ < multi_pipe_settlements_.size()) {
+      CancelPairedBookmarkAttempt();
+      StartNextPlanSettlement(document, std::move(callback_id));
       return;
     }
     auto work = base::BindOnce(
@@ -5137,6 +5190,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   base::DictValue pending_join_modes_;
   base::DictValue pending_bookmark_choices_;
   std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> multi_pipe_staged_;
+  std::vector<std::pair<base::FilePath, PairedBookmarkTarget>> multi_pipe_settlements_;
+  size_t multi_pipe_settlement_index_ = 0;
   std::vector<edge::EdgeSyncPipeAccess> multi_pipe_receipt_accesses_;
   scoped_refptr<PairedJoinAttempt> multi_pipe_retirement_ =
       base::MakeRefCounted<PairedJoinAttempt>();
