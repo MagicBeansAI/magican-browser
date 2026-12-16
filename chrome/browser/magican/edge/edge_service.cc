@@ -267,6 +267,10 @@ void EdgeService::OnProfile(uint64_t revision,
   }
   credential_operation_pending_ = false;
   auto profile = ReadProfile(configuration_->origin, std::move(encoded));
+  const auto previous_server = iroh_selected_ && iroh_target_
+                                   ? std::optional(iroh_target_->server_id)
+                                   : std::nullopt;
+  const auto previous_principal = profile_ ? profile_->principal : std::string();
   if (!profile || !profile_ || profile->device_id != profile_->device_id ||
       profile->workspace != profile_->workspace ||
       profile->principal != profile_->principal ||
@@ -275,11 +279,19 @@ void EdgeService::OnProfile(uint64_t revision,
   }
   profile_ = std::move(profile);
   if (!profile_) {
+    if (browser_profile_ && previous_server)
+      InvalidateSelectedInstallation(*browser_profile_);
     status_message_ = "Authorize Keychain access or enroll this browser.";
     return;
   }
   status_message_ = {};
   RestorePipeSelection();
+  if (browser_profile_ && previous_server &&
+      (!iroh_selected_ || !iroh_target_ ||
+       *previous_server != iroh_target_->server_id ||
+       previous_principal != profile_->principal)) {
+    InvalidateSelectedInstallation(*browser_profile_);
+  }
   UpdateCapabilities();
   Connect();
 }

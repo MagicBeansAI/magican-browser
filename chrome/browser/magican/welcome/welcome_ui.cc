@@ -1025,6 +1025,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     join_workspaces_pending_ = false;
     join_unpaired_workspaces_.clear();
     join_roster_access_.reset();
+    join_roster_revision_.reset();
     join_paired_accesses_.clear();
     if (multi_pipe_retirement_) {
       multi_pipe_retirement_->Retire();
@@ -1037,6 +1038,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     CancelPairedBookmarkAttempt();
     paired_offer_.reset();
     paired_offer_access_.reset();
+    paired_offer_revision_.reset();
     paired_offer_id_.clear();
     verified_paired_key_.reset();
     verified_join_keys_.clear();
@@ -1501,15 +1503,26 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
 
   bool IsCurrentPairedOffer(Profile& profile, std::string_view id) {
     if (!paired_offer_ || !paired_offer_access_ || paired_offer_id_ != id ||
-        paired_offer_access_->owner_profile_path != profile.GetPath())
+        paired_offer_access_->owner_profile_path != profile.GetPath() ||
+        !paired_offer_revision_ ||
+        *paired_offer_revision_ != edge::SelectedInstallationRevision(profile)) {
+      if (multi_pipe_retirement_)
+        multi_pipe_retirement_->Retire();
       return false;
+    }
     const auto selected = edge::GetSelectedSyncPipeAccess(profile);
-    if (!selected || !SamePairedInstallation(*paired_offer_access_, *selected)) {
+    if (!selected || *paired_offer_revision_ != edge::SelectedInstallationRevision(profile) ||
+        !SamePairedInstallation(*paired_offer_access_, *selected)) {
       if (multi_pipe_retirement_)
         multi_pipe_retirement_->Retire();
       return false;
     }
     const auto live = edge::GetLiveSyncPipeAccesses();
+    if (*paired_offer_revision_ != edge::SelectedInstallationRevision(profile)) {
+      if (multi_pipe_retirement_)
+        multi_pipe_retirement_->Retire();
+      return false;
+    }
     return std::ranges::any_of(live, [&](const auto& current) {
       return current.owner_profile_path == profile.GetPath() &&
              SamePairedAccess(current, *paired_offer_access_);
@@ -1759,8 +1772,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               Profile& profile,
                               content::RenderFrameHost& frame) {
     const auto document = frame.GetWeakDocumentPtr();
+    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
     auto access = edge::GetSelectedSyncPipeAccess(profile);
-    if (!access || access->owner_profile_path != profile.GetPath() ||
+    if (selection_revision != edge::SelectedInstallationRevision(profile) ||
+        !access || access->owner_profile_path != profile.GetPath() ||
         access->principal.empty() || !access->engine_origin.is_valid() ||
         !access->lease || !access->lease->IsLive() ||
         access->lease->server_id().empty()) {
@@ -1821,13 +1836,15 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
        access->principal, access->engine_origin.spec(), access->lease->server_id());
     auto [reply, refused] = base::SplitOnceCallback(base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self, content::WeakDocumentPtr document,
-           base::Value callback, edge::EdgeSyncPipeAccess captured, base::DictValue result) {
+           base::Value callback, edge::EdgeSyncPipeAccess captured,
+           uint64_t selection_revision, base::DictValue result) {
           if (!self || !IsPairedSyncDocument(document.AsRenderFrameHostIfValid(),
                                               self->web_ui()->GetWebContents()))
             return;
           auto* owner = Profile::FromBrowserContext(self->web_ui()->GetWebContents()->GetBrowserContext());
           auto current = owner ? edge::GetSelectedSyncPipeAccess(*owner) : std::nullopt;
-          if (!current || !SamePairedAccess(captured, *current)) {
+          if (!current || selection_revision != edge::SelectedInstallationRevision(*owner) ||
+              !SamePairedAccess(captured, *current)) {
             self->ReplyError(callback, "sync_unavailable", "The pairing changed. Try again.");
             return;
           }
@@ -1842,7 +1859,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           }
           result.Remove("state");
           self->ResolveJavascriptCallback(callback, base::DictValue().Set("ok", true).Set("value", std::move(result)));
-        }, weak_factory_.GetWeakPtr(), document, callback_id.Clone(), std::move(*access)));
+        }, weak_factory_.GetWeakPtr(), document, callback_id.Clone(), std::move(*access),
+        selection_revision));
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE, {base::MayBlock(), base::WithBaseSyncPrimitives(),
                         base::TaskPriority::USER_VISIBLE}, std::move(work), std::move(reply))) {
@@ -1858,6 +1876,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                  Profile& profile,
                                  content::RenderFrameHost& frame,
                                  content::WebContents& contents) {
+    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
     if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
         contents.GetController().GetPendingEntry()) {
       ReplyError(callback_id, "wrong_surface",
@@ -1870,7 +1889,9 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     const auto selected = edge::GetSelectedSyncPipeAccess(profile);
     if (!selected || (join_roster_access_ &&
-                      !SamePairedInstallation(*join_roster_access_, *selected))) {
+                      (!join_roster_revision_ ||
+                       *join_roster_revision_ != edge::SelectedInstallationRevision(profile) ||
+                       !SamePairedInstallation(*join_roster_access_, *selected)))) {
       if (multi_pipe_retirement_)
         multi_pipe_retirement_->Retire();
       ReplyError(callback_id, "sync_unavailable", "Reload your workspaces and try again.");
@@ -1889,7 +1910,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           access.lease->server_id() == roster_owner->lease->server_id())
         accesses.push_back(std::move(access));
     }
-    if (accesses.empty()) {
+    if (accesses.empty() || selection_revision != edge::SelectedInstallationRevision(profile)) {
       ReplyError(callback_id, "sync_unavailable", "Check the current pairing and try again.");
       return;
     }
@@ -1916,7 +1937,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto reply = base::BindOnce(
         [](base::WeakPtr<WelcomeMessageHandler> self,
            content::WeakDocumentPtr document, base::Value callback_id,
-           std::string set,
+           std::string set, uint64_t selection_revision,
            std::optional<std::pair<edge::EdgeSyncPipeAccess,
                                    std::optional<base::DictValue>>> result) {
           if (!self)
@@ -1928,9 +1949,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
           }
           self->FinishReadJoinSyncBinding(document, std::move(callback_id),
                                            std::move(result->first), std::move(set),
+                                           selection_revision,
                                            std::move(result->second));
         }, weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-        callback_id.Clone(), std::move(set));
+        callback_id.Clone(), std::move(set), selection_revision);
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -1946,6 +1968,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                  base::Value callback_id,
                                  edge::EdgeSyncPipeAccess requested,
                                  std::string set,
+                                 uint64_t selection_revision,
                                  std::optional<base::DictValue> offer) {
     paired_offer_pending_ = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -1961,7 +1984,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     const auto live = edge::GetLiveSyncPipeAccesses();
     const auto selected = edge::GetSelectedSyncPipeAccess(*profile);
-    const bool current = selected && SamePairedInstallation(requested, *selected) &&
+    const bool current = selection_revision == edge::SelectedInstallationRevision(*profile) &&
+        selected && SamePairedInstallation(requested, *selected) &&
         requested.owner_profile_path == profile->GetPath() &&
         std::ranges::any_of(live, [&](const auto& pipe) {
           return pipe.owner_profile_path == profile->GetPath() &&
@@ -1997,6 +2021,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     paired_offer_id_ = base::Uuid::GenerateRandomV4().AsLowercaseString();
     paired_offer_ = std::move(*offer);
     paired_offer_access_ = std::move(requested);
+    paired_offer_revision_ = selection_revision;
     ResolveJavascriptCallback(
         callback_id,
         base::DictValue().Set("ok", true).Set("value", std::move(*binding)));
@@ -2107,6 +2132,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                                 Profile& profile,
                                 content::RenderFrameHost& frame,
                                 content::WebContents& contents) {
+    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
     if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
         contents.GetController().GetPendingEntry()) {
       ReplyError(callback_id, "wrong_surface",
@@ -2136,20 +2162,22 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
         accesses.push_back(std::move(pipe));
       }
     }
-    if (accesses.empty()) {
+    if (accesses.empty() || selection_revision != edge::SelectedInstallationRevision(profile)) {
       ReplyError(callback_id, "sync_unavailable",
                  "Check the current pairing and try again.");
       return;
     }
     join_unpaired_workspaces_.clear();
     join_roster_access_.reset();
+    join_roster_revision_.reset();
     join_paired_accesses_ = accesses;
     join_workspaces_pending_ = true;
     auto fetch = base::BindOnce(&FetchJoinWorkspaces, std::move(accesses));
     auto reply =
         base::BindOnce(&WelcomeMessageHandler::FinishLoadJoinWorkspaces,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-                       callback_id.Clone(), std::move(*requested));
+                       callback_id.Clone(), std::move(*requested),
+                       selection_revision);
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -2164,6 +2192,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   void FinishLoadJoinWorkspaces(content::WeakDocumentPtr document,
                                 base::Value callback_id,
                                 edge::EdgeSyncPipeAccess requested,
+                                uint64_t selection_revision,
                                 std::optional<base::ListValue> rows) {
     join_workspaces_pending_ = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -2188,7 +2217,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                               SamePairedAccess(pipe, live);
                      });
         });
-    if (!current || current->owner_profile_path != profile->GetPath() ||
+    if (selection_revision != edge::SelectedInstallationRevision(*profile) ||
+        !current || current->owner_profile_path != profile->GetPath() ||
         !SamePairedAccess(requested, *current) ||
         join_paired_accesses_.empty() || !all_paired_live || !rows) {
       join_paired_accesses_.clear();
@@ -2203,6 +2233,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       }
     }
     join_roster_access_ = std::move(current);
+    join_roster_revision_ = selection_revision;
     ResolveJavascriptCallback(
         callback_id,
         base::DictValue().Set("ok", true).Set("value", std::move(*rows)));
@@ -2216,7 +2247,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* service = edge::GetEdgeSettingsService(profile);
     auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
     if (!IsPairedSyncDocument(&frame, &contents) || !access ||
-        !join_roster_access_ ||
+        !join_roster_access_ || !join_roster_revision_ ||
+        *join_roster_revision_ != edge::SelectedInstallationRevision(profile) ||
         !SamePairedAccess(*access, *join_roster_access_) ||
         std::ranges::find(join_unpaired_workspaces_, workspace) ==
             join_unpaired_workspaces_.end()) {
@@ -2565,7 +2597,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     if (!IsPairedSyncDocument(frame, contents))
       return;
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
-    if (!resolved || !profile) {
+    if (!resolved || !profile ||
+        !IsCurrentPairedOffer(*profile, paired_offer_id_)) {
       paired_offer_pending_ = false;
       ReplyError(callback_id, "sync_outcome_unknown",
                  "The earlier join could not be confirmed. Check the paired Mac and try again.");
@@ -4897,6 +4930,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                              Profile& profile,
                              content::RenderFrameHost& frame,
                              content::WebContents& contents) {
+    const uint64_t selection_revision = edge::SelectedInstallationRevision(profile);
     if (frame.GetLastCommittedURL() != GURL(kWelcomeUrl) ||
         contents.GetController().GetPendingEntry()) {
       ReplyError(callback_id, "wrong_surface",
@@ -4909,9 +4943,10 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     }
     auto* service = edge::GetEdgeSettingsService(profile);
     auto access = service ? service->GetSyncPipeAccess() : std::nullopt;
-    if (!access ||
+    if (selection_revision != edge::SelectedInstallationRevision(profile) || !access ||
         (offer_id && (*offer_id != paired_offer_id_ || !paired_offer_ ||
                       !paired_offer_access_ ||
+                      !IsCurrentPairedOffer(profile, *offer_id) ||
                       !SamePairedAccess(*access, *paired_offer_access_)))) {
       ReplyError(callback_id, "sync_unavailable",
                  "Check the current pairing and try again.");
@@ -4932,6 +4967,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     } else {
       paired_offer_.reset();
       paired_offer_access_.reset();
+      paired_offer_revision_.reset();
       paired_offer_id_.clear();
     }
     verified_paired_key_.reset();
@@ -4942,7 +4978,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto reply =
         base::BindOnce(&WelcomeMessageHandler::FinishPairedSyncOffer,
                        weak_factory_.GetWeakPtr(), frame.GetWeakDocumentPtr(),
-                       callback_id.Clone(), std::move(*access));
+                       callback_id.Clone(), std::move(*access),
+                       selection_revision);
     if (!base::ThreadPool::PostTaskAndReplyWithResult(
             FROM_HERE,
             {base::MayBlock(), base::WithBaseSyncPrimitives(),
@@ -4957,6 +4994,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   void FinishPairedSyncOffer(content::WeakDocumentPtr document,
                              base::Value callback_id,
                              edge::EdgeSyncPipeAccess requested,
+                             uint64_t selection_revision,
                              std::optional<base::DictValue> offer) {
     paired_offer_pending_ = false;
     auto* frame = document.AsRenderFrameHostIfValid();
@@ -4972,7 +5010,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
     auto* profile = Profile::FromBrowserContext(contents->GetBrowserContext());
     auto* service = edge::GetEdgeSettingsService(*profile);
     auto current = service ? service->GetSyncPipeAccess() : std::nullopt;
-    if (!current || !SamePairedAccess(requested, *current) || !offer) {
+    if (selection_revision != edge::SelectedInstallationRevision(*profile) ||
+        !current || !SamePaairedAccess(requested, *current) || !offer) {
       ReplyError(callback_id, "sync_unavailable",
                  "The sync profile could not be checked.");
       return;
@@ -4997,6 +5036,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
                  sync_profile->FindBool("confirmed").value_or(false));
     paired_offer_ = std::move(offer);
     paired_offer_access_ = std::move(current);
+    paired_offer_revision_ = selection_revision;
     ResolveJavascriptCallback(
         callback_id,
         base::DictValue().Set("ok", true).Set("value", std::move(display)));
@@ -5605,6 +5645,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool join_workspaces_pending_ = false;
   std::vector<std::string> join_unpaired_workspaces_;
   std::optional<edge::EdgeSyncPipeAccess> join_roster_access_;
+  std::optional<uint64_t> join_roster_revision_;
   std::vector<edge::EdgeSyncPipeAccess> join_paired_accesses_;
   base::ListValue pending_join_selection_;
   bool pending_join_requires_code_ = false;
@@ -5623,6 +5664,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
   bool paired_offer_pending_ = false;
   std::optional<base::DictValue> paired_offer_;
   std::optional<edge::EdgeSyncPipeAccess> paired_offer_access_;
+  std::optional<uint64_t> paired_offer_revision_;
   std::string paired_offer_id_;
   std::optional<sync::SyncKey> verified_paired_key_;
   struct VerifiedJoinKey {

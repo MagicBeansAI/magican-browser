@@ -6,6 +6,7 @@
 #define CHROME_BROWSER_MAGICAN_EDGE_EDGE_BROWSER_H_
 
 #include <memory>
+#include <cstdint>
 #include <optional>
 #include <vector>
 
@@ -71,6 +72,12 @@ scoped_refptr<iroh::VerifiedPipeLease> GetSelectedIrohPipeLease(
 std::optional<EdgeSyncPipeAccess> GetSyncPipeAccess();
 // The selected pairing for this owner; the test roster uses its first match.
 std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile);
+
+// UI sequence. A per-owner epoch of selected-installation authority, distinct
+// from the URL and Workspace route. A withdrawal permanently retires work
+// captured before it, even if the same installation is selected again.
+uint64_t SelectedInstallationRevision(Profile& profile);
+void InvalidateSelectedInstallation(Profile& profile);
 
 // Every currently live paired pipe exposed by Edge, deduplicated by lease,
 // device and workspace. Empty when no live paired route exists. UI thread.

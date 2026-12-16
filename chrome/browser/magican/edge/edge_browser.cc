@@ -6,6 +6,7 @@
 
 #include <algorithm>
 #include <map>
+#include <limits>
 #include <optional>
 #include <utility>
 
@@ -45,6 +46,11 @@ base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()>& TestRoster() {
   static base::NoDestructor<
       base::RepeatingCallback<std::vector<EdgeSyncPipeAccess>()>> provider;
   return *provider;
+}
+
+std::map<base::FilePath, uint64_t>& SelectionRevisions() {
+  static base::NoDestructor<std::map<base::FilePath, uint64_t>> revisions;
+  return *revisions;
 }
 
 class EdgeBrowser final : public ProfileManagerObserver,
@@ -113,7 +119,9 @@ class EdgeBrowser final : public ProfileManagerObserver,
     if (pipe_target_ == *target && (pipe_pending_ || PipeLease(profile))) {
       return {};
     }
-    StopIroh(profile);
+    const bool same_installation =
+        pipe_target_ && pipe_target_->server_id == target->server_id;
+    StopIroh(profile, same_installation);
     pipe_target_ = *target;
     pipe_pending_ = true;
     GetPipeSupervisor().Open(
@@ -122,11 +130,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
     return {};
   }
 
-  void StopIroh(Profile& profile) {
+  void StopIroh(Profile& profile, bool same_installation_refresh = false) {
     if (profile_ != &profile) {
       return;
     }
-    auto retired = RetireIrohPipe();
+    auto retired = RetireIrohPipe(same_installation_refresh);
     if (!terminating_) {
       Configure();
     }
@@ -365,8 +373,11 @@ class EdgeBrowser final : public ProfileManagerObserver,
     return *pipe_supervisor_;
   }
 
-  scoped_refptr<iroh::VerifiedPipeLease> RetireIrohPipe() {
+  scoped_refptr<iroh::VerifiedPipeLease> RetireIrohPipe(
+      bool same_installation_refresh = false) {
     // The caller keeps the reservation while Edge is reconfigured.
+    if (profile_ && pipe_target_ && !same_installation_refresh)
+      InvalidateSelectedInstallation(*profile_);
     auto retired = std::move(pipe_lease_);
     pipe_target_.reset();
     pipe_pending_ = false;
@@ -589,6 +600,16 @@ std::optional<EdgeSyncPipeAccess> GetSelectedSyncPipeAccess(Profile& profile) {
   }
   auto* service = GetEdgeSettingsService(profile);
   return service ? service->GetSyncPipeAccess() : std::nullopt;
+}
+
+uint64_t SelectedInstallationRevision(Profile& profile) {
+  return SelectionRevisions()[profile.GetPath()];
+}
+
+void InvalidateSelectedInstallation(Profile& profile) {
+  auto& revision = SelectionRevisions()[profile.GetPath()];
+  CHECK_NE(revision, std::numeric_limits<uint64_t>::max());
+  ++revision;
 }
 
 std::vector<EdgeSyncPipeAccess> GetLiveSyncPipeAccesses() {

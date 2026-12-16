@@ -617,8 +617,11 @@ class JoinLoopbackHub {
       return JsonReply(net::HTTP_NOT_FOUND);
     }
     const bool is_join = path == profile_prefix_ + "/join-verified";
-    if (path == profile_prefix_ + "/confirm-binding")
+    if (path == profile_prefix_ + "/confirm-binding") {
       ++confirmation_posts_;
+      offer_.FindDict("profile")->Set("confirmed", true);
+      return JsonReply(net::HTTP_NO_CONTENT);
+    }
     if (is_join) {
       // Keep refused writes in the log too. A legacy-shaped POST must fail
       // the assertion even if this fake hub rejected the request.
@@ -2104,8 +2107,12 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
       base::BindLambdaForTesting([&] {
         // Initial confirmation checks selected and live routes. The next
         // selected read is the queued worker's UI admission callback.
-        if (switch_on_admission && ++selection_reads == 3)
+        if (switch_on_admission && ++selection_reads == 3) {
           selected = b;
+          InvalidateSelectedInstallation(*GetProfile());
+          selected = a;
+          InvalidateSelectedInstallation(*GetProfile());
+        }
         return std::vector<EdgeSyncPipeAccess>{selected, a};
       }));
   auto* contents = OpenPackagedWelcome(*GetProfile(), /*first_run=*/true);
@@ -2123,12 +2130,94 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   EXPECT_GE(selection_reads, 3);
   EXPECT_EQ(0, first.confirmation_posts());
   EXPECT_EQ(0, second.confirmation_posts());
+  switch_on_admission = false;
+  ASSERT_EQ("owner-confirmation-required", content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default').then(binding => {
+      window.pendingBinding = binding; return binding.state;
+    })
+  )"));
+  EXPECT_EQ("bound", content::EvalJs(contents, R"(
+    magicanWelcome.join.confirmSyncBinding(window.pendingBinding)
+      .then(binding => binding.state)
+  )"));
+  EXPECT_EQ(1, first.confirmation_posts());
+  EXPECT_EQ(0, second.confirmation_posts());
+}
+
+IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
+                       WelcomeFinishRejectsInstallationRoundTrip) {
+  if (!welcome::HasWelcomeAssets())
+    GTEST_SKIP() << "Packaged Welcome assets are required.";
+  base::ScopedAllowBlockingForTesting allow_blocking;
+  base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
+  Profile* owner = GetProfile();
+  JoinLoopbackHub first("default", "personal", kPersonalSyncProfile, "one",
+                        'a', FixtureSyncKey(1));
+  JoinLoopbackHub second("default", "personal", kPersonalSyncProfile, "two",
+                         'b', FixtureSyncKey(2));
+  ASSERT_TRUE(first.Start());
+  ASSERT_TRUE(second.Start());
+  auto a = MakeJoinAccess(first, owner->GetPath(), 1);
+  auto b = MakeJoinAccess(second, owner->GetPath(), 2);
+  b.lease = MakeFixtureLease(second.origin(),
+      iroh::PipeTarget{.server_id = "replacement-server",
+                       .peer_node_id = "fixture-peer"}, 3);
+  auto selected = a;
+  bool switch_when_published = false;
+  bool switched = false;
+  std::string published;
+  auto roster = OverrideLiveSyncPipeAccessesForTesting(
+      base::BindLambdaForTesting([&] {
+        if (switch_when_published && !switched) {
+          const auto saved = welcome::ReadPairedJoinJournal(owner->GetPath());
+          if (saved.state == welcome::PairedJournalState::kPresent) {
+            switched = true;
+            published = saved.record;
+            selected = b;
+            InvalidateSelectedInstallation(*owner);
+            selected = a;
+            InvalidateSelectedInstallation(*owner);
+          }
+        }
+        return std::vector<EdgeSyncPipeAccess>{selected, a};
+      }));
+  auto* contents = OpenPackagedWelcome(*owner, /*first_run=*/true);
+  ASSERT_TRUE(contents);
+  ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default')
+      .then(binding => binding.profileId)
+  )"));
+  switch_when_published = true;
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['default'], {personal: false}).catch(error => error.code)
+  )"));
+  EXPECT_TRUE(switched);
+  ASSERT_FALSE(published.empty());
+  EXPECT_EQ(published, welcome::ReadPairedJoinJournal(owner->GetPath()).record);
+  EXPECT_TRUE(first.join_posts().empty());
+  EXPECT_TRUE(second.join_posts().empty());
+  switch_when_published = false;
+  ASSERT_EQ(kPersonalSyncProfile, content::EvalJs(contents, R"(
+    magicanWelcome.join.readSyncBinding('personal', 'default')
+      .then(binding => binding.profileId)
+  )"));
+  first.DropNextJoinReply();
+  EXPECT_EQ("sync_outcome_unknown", content::EvalJs(contents, R"(
+    magicanWelcome.join.finish(['default'], {personal: false}).catch(error => error.code)
+  )"));
+  EXPECT_EQ(1u, first.join_posts().size());
+  EXPECT_TRUE(second.join_posts().empty());
+  EXPECT_EQ(published, welcome::ReadPairedJoinJournal(owner->GetPath()).record);
 }
 
 IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
                        WithheldJoinAdmissionKeepsPublishedJournal) {
   base::ScopedAllowBlockingForTesting allow_blocking;
   Profile* owner = GetProfile();
+  owner->GetPrefs()->SetBoolean(sync::kResumePairedJoinPlanPref, true);
+  base::RunLoop flushed;
+  owner->GetPrefs()->CommitPendingWrite(flushed.QuitClosure());
+  flushed.Run();
   JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one",
                       'a', FixtureSyncKey(1));
   ASSERT_TRUE(hub.Start());
@@ -2164,6 +2253,10 @@ IN_PROC_BROWSER_TEST_F(EdgePipeBrowserTest,
   base::ScopedAllowBlockingForTesting allow_blocking;
   base::ScopedAllowBaseSyncPrimitivesForTesting allow_wait;
   Profile* owner = GetProfile();
+  owner->GetPrefs()->SetBoolean(sync::kResumePairedJoinPlanPref, true);
+  base::RunLoop flushed;
+  owner->GetPrefs()->CommitPendingWrite(flushed.QuitClosure());
+  flushed.Run();
   JoinLoopbackHub hub("default", "personal", kPersonalSyncProfile, "one",
                       'a', FixtureSyncKey(1));
   ASSERT_TRUE(hub.Start());
