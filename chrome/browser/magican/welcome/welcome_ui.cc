@@ -2606,7 +2606,7 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     if (next >= enrolled.size()) {
-      if (multi_pipe_journal_.empty() || multi_pipe_staged_.empty()) {
+      if (multi_pipe_journal_.empty() || enrolled.empty()) {
         ReplyError(callback_id, "sync_outcome_unknown",
                    "The join is waiting for local confirmation.");
         return;
@@ -2635,7 +2635,8 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
               expected.push_back({std::move(path), std::move(target.sync_id),
                                   std::move(target.pending)});
             }
-            if (!VerifyAllPairedJoinPrefs(expected) || journal.empty() ||
+            if ((!expected.empty() && !VerifyAllPairedJoinPrefs(expected)) ||
+                journal.empty() ||
                 (require_resume && !VerifyPairedJoinResume(owner_path)) ||
                 attempt->retired())
               return false;
@@ -2657,6 +2658,25 @@ class WelcomeMessageHandler : public content::WebUIMessageHandler {
       return;
     }
     auto& [pipe, offer] = enrolled[next];
+    const auto* binding = offer.FindDict("binding");
+    const auto* primary_binding = paired_offer_ ? paired_offer_->FindDict("binding") : nullptr;
+    const auto* set = binding ? binding->FindString("sign_in_set") : nullptr;
+    const auto* primary_set = primary_binding ? primary_binding->FindString("sign_in_set") : nullptr;
+    if (set && primary_set && *set == *primary_set) {
+      const auto* profile = offer.FindDict("profile");
+      const auto* primary_profile = paired_offer_->FindDict("profile");
+      const auto* id = profile ? profile->FindString("id") : nullptr;
+      const auto* primary_id = primary_profile ? primary_profile->FindString("id") : nullptr;
+      if (!id || !primary_id || *id != *primary_id || *binding != *primary_binding) {
+        ReplyError(callback_id, "wrong_sign_in_set", "The paired sign-in set changed.");
+        return;
+      }
+      // Both pipe memberships are proven, but a shared sign-in set owns one
+      // local target. The primary phase stages it once, on the primary pipe.
+      SettleNextSecondaryJoinSet(document, std::move(callback_id),
+                                 std::move(enrolled), next + 1);
+      return;
+    }
     auto scoped = ResolvePairedBookmarkTarget(*owner, offer, pipe);
     if (!scoped || pipe.workspace == paired_offer_access_->workspace) {
       paired_offer_pending_ =
